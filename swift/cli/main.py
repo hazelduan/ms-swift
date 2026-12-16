@@ -26,6 +26,7 @@ ROUTE_MAPPING: Dict[str, str] = {
     'export': 'swift.cli.export',
     'eval': 'swift.cli.eval',
     'app': 'swift.cli.app',
+    'fsdpturbo': 'swift.cli.fsdpturbo',
 }
 
 DEV_ROUTE_MAPPING: Dict[str, str] = {
