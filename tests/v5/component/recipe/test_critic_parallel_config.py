@@ -31,6 +31,7 @@ def _capture_critic_dist(configs, device_mesh):
     with patch('swift.dev.builder.build_model', return_value=value) as build:
         build_critic(configs, None, 4, device_mesh=device_mesh)
     assert build.call_args is not None, 'build_model was never called for the critic'
+    assert build.call_args.kwargs['inherit_expert_parallel'] is False
     value_dist = build.call_args.args[1]
     kwargs = value.set_processor.call_args.kwargs
     return value_dist, kwargs

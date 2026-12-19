@@ -198,6 +198,7 @@ def build_critic(configs: RecipeConfigs,
             device_mesh=device_mesh,
             remote_group=CRITIC_GROUP,
             instance_id='value',
+            inherit_expert_parallel=False,
             torch_dtype=actor_dtype,
         )
         if value_tuner is not None:

@@ -451,12 +451,14 @@ def build_model(
     instance_id: Optional[str] = None,
     enable_router_replay: bool = False,
     torch_dtype: Optional[str] = None,
+    inherit_expert_parallel: bool = True,
 ) -> TrainableModel:
     """ModelConfig + DistributedConfig -> a twinkle-native Model (no loss/optim yet).
 
     megatron -> MegatronModel (bridge), else TransformersModel; device_mesh is transformers-only.
     ``torch_dtype`` overrides parameter loading dtype on the transformers branch only; compute
     precision continues to follow ModelConfig.torch_dtype.
+    Auxiliary roles can opt out of the policy's expert mesh while retaining other FSDP options.
 
     mode='remote' self-dispatches to the twinkle-client handle: the placement inputs describe the
     LOCAL actor layout the server owns, so the remote branch accepts and ignores them; knobs
@@ -525,6 +527,7 @@ def build_model(
         instance_id=instance_id,
         enable_router_replay=enable_router_replay,
         mixed_precision=mixed_precision,
+        inherit_expert_parallel=inherit_expert_parallel,
     )
 
 
@@ -1055,6 +1058,7 @@ def _build_transformers_model(
     instance_id: Optional[str] = None,
     enable_router_replay: bool = False,
     mixed_precision: Optional[str] = None,
+    inherit_expert_parallel: bool = True,
 ) -> TrainableModel:
     import torch
 
@@ -1143,10 +1147,18 @@ def _build_transformers_model(
         # this ctor kwarg; without the forwarding the whole field is silently dead.
         from swift.dev.utils import resolve_fsdp_config
 
-        kwargs['fsdp_config'] = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
+        kwargs['fsdp_config'] = copy.deepcopy(
+            resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
         # A frozen multimodal tower never needs an all-gather: keep it out of sharding (the native
         # strategy resolves the list to parameters, the accelerate plugin takes module paths).
         if kwargs['fsdp_config'] is not None:
+            ep = kwargs['fsdp_config'].get('expert_parallel') or {}
+            if (ep.get('expert_compute') == 'fsdpturbo' or ep.get('token_dispatcher') == 'fsdpturbo'):
+                if not inherit_expert_parallel:
+                    kwargs['fsdp_config'].pop('expert_parallel')
+                elif model_loader is not None and model_loader.requires_native_experts:
+                    raise ValueError(
+                        f'{model_loader.model_type} requires its native model and router for expert parallelism.')
             frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
             if frozen_towers:
                 kwargs['fsdp_config']['ignored_modules'] = frozen_towers

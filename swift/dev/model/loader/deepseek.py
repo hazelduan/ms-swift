@@ -311,6 +311,7 @@ class DeepseekV41Loader(ModelLoader):
     the CSA2 source-layer routing fields."""
 
     model_type = 'deepseek_v41'
+    requires_native_experts = True
     model_cls = 'transformers:AutoModelForCausalLM'
     architectures = ['DeepseekV41ForCausalLM']
     template = 'deepseek_v41'

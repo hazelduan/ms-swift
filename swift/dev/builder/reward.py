@@ -154,7 +154,8 @@ def _build_frozen_reward_model(spec: 'RewardSpec',
     reward_model_config.model_kwargs = {**(reward_model_config.model_kwargs or {}), 'device_map': 'auto'}
     # One path for every mode: an attached-head checkpoint (remote-trained seq_cls/reranker RM)
     # gets its head through configure_frozen_adapter's adapter channel, whatever dist.mode is.
-    reward_model = build_model(reward_model_config, dist, device_mesh=device_mesh, remote_group=remote_group)
+    reward_model = build_model(
+        reward_model_config, dist, device_mesh=device_mesh, remote_group=remote_group, inherit_expert_parallel=False)
     reward_model = configure_frozen_adapter(
         reward_model,
         reward_template,

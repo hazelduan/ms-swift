@@ -429,6 +429,8 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - deepspeed_autotp_size: tensor parallel size of DeepSpeed AutoTP. Requires `--deepspeed` of zero0/1/2 and full-parameter training. Default: None.
 - 🔥fsdp: FSDP2 configuration. Set to `fsdp2` to use the built-in configuration, or pass the path of a custom configuration file. Use either this or DeepSpeed. Default: None.
 - fsdp_config: FSDP's own configuration (wrap policy, sharding, offload), json object or file. Default: None.
+  - For packed HF MoE experts, use `--backend hf --parallel_spec dp4 --fsdp fsdp2 --fsdp_config '{"expert_parallel":{"enabled":true,"ep_size":2,"expert_compute":"fsdpturbo"}}'`. Install compatible Twinkle and FSDPTurbo sources in every worker environment. Removing `expert_compute` restores automatic Twinkle compute. The independent `token_dispatcher` option defaults to `native` and accepts `fsdpturbo` for paired token dispatch and combine.
+  - SFT, GKD Student and PPO Actor use the same model setting. Use a separate model teacher for GKD and a separate reference for PPO when requesting Turbo. A sampler teacher uses its own backend. A shared adapter-disabled view cannot have its own expert backend. RL still requires Ray and a sampler. The HF V4.1 metadata shim is unsuitable for native V4.1 training. See [the four-worker example](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/multi-gpu/torchrun/fsdpturbo.sh).
 - ddp_timeout: collective communication timeout (transformers backend), in seconds. Default: None.
 - ddp_find_unused_parameters: Default: None.
 - ddp_broadcast_buffers: broadcast buffers from rank 0 at every forward. Turning it off when there are no buffers can raise throughput. Default: None.

@@ -429,6 +429,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - deepspeed_autotp_size: DeepSpeed AutoTP 的张量并行大小，需 `--deepspeed` 为 zero0/1/2，仅全参数训练。默认为 None。
 - 🔥fsdp: FSDP2 配置，可设为 `fsdp2` 使用内置配置，或传入自定义配置文件路径；与 DeepSpeed 二选一。默认为 None。
 - fsdp_config: FSDP 自身的配置（wrap 策略，分片，offload），json 对象或文件。默认为 None。
+  - HF MoE 使用拼接的专家权重时，可传 `--backend hf --parallel_spec dp4 --fsdp fsdp2 --fsdp_config '{"expert_parallel":{"enabled":true,"ep_size":2,"expert_compute":"fsdpturbo"}}'`。每个 worker 都要安装配套的 Twinkle 和 FSDPTurbo。删除 `expert_compute` 即恢复 Twinkle 自动选择。独立选项 `token_dispatcher` 默认为 `native`，设为 `fsdpturbo` 可切换成对的 token 分发与合并。
+  - SFT、GKD Student 和 PPO Actor 共用这项配置。使用 Turbo 时，GKD 的模型教师和 PPO 的参考模型需要独立构建。采样器教师使用自己的后端。共享同一模型的禁用适配器视图无法单独选择专家后端。RL 仍需 Ray 和采样器。HF 的 V4.1 元数据占位模型不能用于原生 V4.1 训练。参见[四进程示例](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/multi-gpu/torchrun/fsdpturbo.sh)。
 - ddp_timeout: 集合通信超时（transformers 后端），单位为秒。默认为 None。
 - ddp_find_unused_parameters: 默认为 None。
 - ddp_broadcast_buffers: 每次前向从 rank 0 广播 buffer；没有 buffer 时关闭可提升吞吐。默认为 None。

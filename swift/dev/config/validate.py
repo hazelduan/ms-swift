@@ -88,7 +88,7 @@ def validate_configs(
     _check_load_quantization(
         model_config, distributed_config, tuner_config, quantize_config, is_megatron, training=training)
     _check_megatron_fsdp(distributed_config, is_megatron)
-    _check_fsdp_config(distributed_config)
+    _check_fsdp_config(distributed_config, rl_config, tuner_config)
     _check_enable_kernel(model_config, distributed_config, is_megatron)
     _check_cp_partition_mode(distributed_config, is_megatron)
     _check_selective_recompute(distributed_config, is_megatron)
@@ -1998,7 +1998,9 @@ def _check_megatron_fsdp(distributed_config: 'DistributedConfig', is_megatron: b
                          'wrapper -- it composes with every parallel dimension and use_distributed_optimizer.')
 
 
-def _check_fsdp_config(distributed_config: 'DistributedConfig') -> None:
+def _check_fsdp_config(distributed_config: 'DistributedConfig',
+                       rl_config: Optional['RLConfig'] = None,
+                       tuner_config: Optional['TunerConfig'] = None) -> None:
     """--fsdp/--fsdp_config only reach a strategy when they select one; refuse the dead combinations."""
     if distributed_config.fsdp and distributed_config.deepspeed:
         # The builder resolves deepspeed first, so FSDP under a ZeRO config is silently ignored.
@@ -2008,6 +2010,26 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig') -> None:
         raise ValueError('DistributedConfig.fsdp_config is only consumed together with --fsdp (it selects the FSDP '
                          'strategy); without --fsdp the config is silently ignored. Add --fsdp fsdp2 (or a custom '
                          'config file path), or drop --fsdp_config.')
+    if not distributed_config.fsdp or rl_config is None:
+        return
+    shared_teacher = (
+        rl_config.rl_type == 'gkd' and rl_config.teacher_backend == 'model'
+        and (not rl_config.teacher_model or rl_config._teacher_dynamic_self))
+    shared_ref = (
+        rl_config.rl_type == 'ppo' and has_adapter(tuner_config) and not rl_config.ref_adapters
+        and not rl_config.sync_ref_model)
+    if not (shared_teacher or shared_ref):
+        return
+    from swift.dev.utils import resolve_fsdp_config
+
+    resolved = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
+    ep = resolved.get('expert_parallel') or {}
+    if ep.get('expert_compute') != 'fsdpturbo' and ep.get('token_dispatcher') != 'fsdpturbo':
+        return
+    if shared_teacher:
+        raise ValueError('FSDPTurbo GKD needs an independent --teacher_model. A self-teacher shares the student EP.')
+    if shared_ref:
+        raise ValueError('FSDPTurbo PPO needs an independent reference. Use full tuning or a separate ref adapter.')
 
 
 def _check_enable_kernel(model_config: 'ModelConfig', distributed_config: 'DistributedConfig',
