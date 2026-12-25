@@ -188,6 +188,7 @@ DEV_ONLY_TEMPLATES = {
     'qwen3_vl_thinking': 'the Thinking checkpoints ship a different jinja, so dev splits the family by name',
     'hy_v4_flash': 'HY-4B-Flash text template ported dev-only; legacy has no hy_v4_flash family',
     'hy_v4_flash_vl': 'HY-4B-Flash VL template ported dev-only; legacy has no hy_v4_flash_vl family',
+    'deepseek_v41_1017': 'DeepSeek-V4.1 base/1017 token-boundary variant; legacy has only deepseek_v41',
 }
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
@@ -417,13 +418,15 @@ def test_unwired_family_capabilities_are_explicit():
         ERNIE_VLTemplate: {TemplateCapability.HF_GENERATE},
         Qwen2_5OmniTemplate: {TemplateCapability.HF_GENERATE},
         MolmoTemplate: {TemplateCapability.HF_GENERATE},
-        Qwen3TTSTemplate: {TemplateCapability.CUSTOM_COLLATOR, TemplateCapability.CUSTOM_SFT_LOSS},
         DiffusionGemmaTemplate: {TemplateCapability.CUSTOM_SFT_LOSS},
         QwenPRMTemplate: {TemplateCapability.PRM_DECODE},
         Emu3GenTemplate: {TemplateCapability.GENERATE_KWARGS},
         Qwen3RerankerTemplate: {TemplateCapability.ENGINE_KWARGS},
     }
-    assert sum(map(len, expected.values())) == 12
+    assert sum(map(len, expected.values())) == 10
+    # qwen3_tts wires its own collator and training loss; a template that supports a capability must not
+    # keep declaring it unsupported.
+    assert Qwen3TTSTemplate.unsupported_capabilities == frozenset()
     for template_cls, capabilities in expected.items():
         assert template_cls.unsupported_capabilities == frozenset(capabilities)
         template = object.__new__(template_cls)
