@@ -284,8 +284,17 @@ def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Opt
     merged on top so a user override beats the file default. Any other ``--fsdp`` value is neither
     a preset nor a file, so it is rejected instead of silently selecting no config at all.
     """
-    if not fsdp:
-        return dict(fsdp_config) if fsdp_config else None
+    if not fsdp and not fsdp_config:
+        return None
+    resolved = _load_fsdp_config(fsdp) if fsdp else {}
+    resolved.update(fsdp_config or {})
+    ep = resolved.get('expert_parallel')
+    if ep is not None and not isinstance(ep, dict):
+        raise ValueError('fsdp_config.expert_parallel must be a JSON object.')
+    return resolved
+
+
+def _load_fsdp_config(fsdp: str) -> Dict:
     if fsdp in _FSDP_PRESETS:
         import swift
         path = os.path.join(os.path.dirname(swift.__file__), 'config', f'{fsdp}.json')
@@ -298,9 +307,13 @@ def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Opt
     config = json_parse_to_dict(path)
     if not isinstance(config, dict) or not isinstance(config.get('fsdp_config'), dict):
         raise ValueError(f'The FSDP config file {path!r} must be a JSON object with a fsdp_config section.')
-    resolved = dict(config['fsdp_config'])
-    resolved.update(fsdp_config or {})
-    return resolved
+    return config['fsdp_config']
+
+
+def uses_fsdpturbo(fsdp_config: Dict) -> bool:
+    """Either expert computation or token transport can select FSDPTurbo."""
+    ep = fsdp_config.get('expert_parallel') or {}
+    return ep.get('expert_compute') == 'fsdpturbo' or ep.get('token_dispatcher') == 'fsdpturbo'
 
 
 def deep_getattr(obj, attr: str, default=None):

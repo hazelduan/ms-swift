@@ -1241,23 +1241,17 @@ def _build_transformers_model(
         strategy = 'native_fsdp'
         # --fsdp_config (and the JSON a preset/path names) reaches the FSDP strategies only through
         # this ctor kwarg; without the forwarding the whole field is silently dead.
-        from swift.dev.utils import resolve_fsdp_config
+        from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
 
-        kwargs['fsdp_config'] = copy.deepcopy(
-            resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
-        # A frozen multimodal tower never needs an all-gather: keep it out of sharding (the native
-        # strategy resolves the list to parameters, the accelerate plugin takes module paths).
-        if kwargs['fsdp_config'] is not None:
-            ep = kwargs['fsdp_config'].get('expert_parallel') or {}
-            if (ep.get('expert_compute') == 'fsdpturbo' or ep.get('token_dispatcher') == 'fsdpturbo'):
-                if not inherit_expert_parallel:
-                    kwargs['fsdp_config'].pop('expert_parallel')
-                elif model_loader is not None and model_loader.requires_native_experts:
-                    raise ValueError(
-                        f'{model_loader.model_type} requires its native model and router for expert parallelism.')
-            frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
-            if frozen_towers:
-                kwargs['fsdp_config']['ignored_modules'] = frozen_towers
+        fsdp_config = copy.deepcopy(resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
+        if not inherit_expert_parallel:
+            fsdp_config.pop('expert_parallel', None)
+        elif uses_fsdpturbo(fsdp_config) and model_loader is not None and model_loader.requires_native_experts:
+            raise ValueError(f'{model_loader.model_type} requires its native model and router for expert parallelism.')
+        frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
+        if frozen_towers:
+            fsdp_config['ignored_modules'] = frozen_towers
+        kwargs['fsdp_config'] = fsdp_config
     if strategy == 'accelerate':
         # DDP (no FSDP) still freezes the vision tower; pass its paths so the accelerate strategy can
         # settle the tower's compute dtype (a fp32 frozen tower otherwise mismatches a bf16 conv).

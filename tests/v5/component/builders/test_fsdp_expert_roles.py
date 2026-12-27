@@ -6,8 +6,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
-@pytest.mark.parametrize('from_file', [False, True])
-def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file):
+@pytest.mark.parametrize('from_file,backend', [
+    (False, {}),
+    (True, {
+        'expert_compute': 'fsdpturbo'
+    }),
+    (False, {
+        'token_dispatcher': 'fsdpturbo'
+    }),
+    (True, {
+        'expert_compute': 'fsdpturbo',
+        'token_dispatcher': 'fsdpturbo'
+    }),
+])
+def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file, backend):
     from swift.dev.builder import model as builder
     from swift.dev.config import DistributedConfig, ModelConfig
 
@@ -16,7 +28,7 @@ def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file):
             'enabled': True,
             'ep_size': 2,
             'rank_order': 'contiguous',
-            'expert_compute': 'fsdpturbo'
+            **backend
         },
         'reshard_after_forward': False
     }
@@ -45,6 +57,7 @@ def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file):
 def test_cli_retains_expert_backend_for_trainable_role(mode):
     from swift.dev.cli.rl import parse_rl_configs
     from swift.dev.cli.sft import parse_sft_configs
+    from swift.dev.config.process import process_and_validate_configs
 
     ep = {'ep_size': 2, 'rank_order': 'contiguous', 'expert_compute': 'fsdpturbo', 'token_dispatcher': 'native'}
     argv = [
@@ -61,6 +74,7 @@ def test_cli_retains_expert_backend_for_trainable_role(mode):
                  if mode == 'gkd' else ['--orm', 'reward', '--ref_model', 'reference'])
         configs = parse_rl_configs(['--mode', 'ray', '--rlhf_type', mode, '--sampler_mode', 'colocate', *extra, *argv])
         assert configs['rl_config'].rl_type == mode
+    process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)
     dist = configs['distributed_config']
     assert dist.fsdp_config == {'expert_parallel': ep} and dist.parallel_spec == 'dp4'
     assert dist.mode == ('local' if mode == 'sft' else 'ray')
@@ -68,19 +82,35 @@ def test_cli_retains_expert_backend_for_trainable_role(mode):
 
 @pytest.mark.parametrize('role', ['ppo', 'gkd'])
 def test_shared_auxiliary_cannot_claim_independent_experts(tmp_path, role):
-    from swift.dev.config import DistributedConfig, RLConfig, TunerConfig
+    from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, TunerConfig
+    from swift.dev.config.process import _derive_rl_teacher
     from swift.dev.config.validate import _check_fsdp_config
 
     path = tmp_path / 'fsdp.json'
     path.write_text(json.dumps({'fsdp_config': {'expert_parallel': {'ep_size': 2, 'expert_compute': 'fsdpturbo'}}}))
     dist = DistributedConfig(mode='ray', backend='hf', fsdp=str(path))
     rl = RLConfig(rl_type=role, teacher_backend='model')
+    if role == 'gkd':
+        rl.teacher_model = ['policy']
+        _derive_rl_teacher(ModelConfig(model='policy'), TunerConfig(tuner='lora'), rl)
     with pytest.raises(ValueError, match='independent'):
         _check_fsdp_config(dist, rl, TunerConfig(tuner='lora'))
-    rl.teacher_model = ['teacher']
-    _check_fsdp_config(dist, rl, TunerConfig(tuner='full'))
     dist.fsdp_config = {'expert_parallel': {'ep_size': 2}}
     _check_fsdp_config(dist, rl, TunerConfig(tuner='lora'))
+    dist.fsdp_config = {}
+    if role == 'gkd':
+        rl = RLConfig(rl_type=role, teacher_backend='model', teacher_model=['teacher'])
+    else:
+        rl.ref_adapters = ['reference']
+    _check_fsdp_config(dist, rl, TunerConfig(tuner='lora'))
+
+
+@pytest.mark.parametrize('fsdp,ep', [(None, True), ('fsdp2', []), ('fsdp2', 'fsdpturbo')])
+def test_expert_config_must_be_an_object(fsdp, ep):
+    from swift.dev.utils import resolve_fsdp_config
+
+    with pytest.raises(ValueError, match='expert_parallel'):
+        resolve_fsdp_config(fsdp, {'expert_parallel': ep})
 
 
 def test_sampler_teacher_does_not_share_student_expert_mesh():

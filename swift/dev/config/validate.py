@@ -2043,11 +2043,9 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
         and not rl_config.sync_ref_model)
     if not (shared_teacher or shared_ref):
         return
-    from swift.dev.utils import resolve_fsdp_config
+    from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
 
-    resolved = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
-    ep = resolved.get('expert_parallel') or {}
-    if ep.get('expert_compute') != 'fsdpturbo' and ep.get('token_dispatcher') != 'fsdpturbo':
+    if not uses_fsdpturbo(resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)):
         return
     if shared_teacher:
         raise ValueError('FSDPTurbo GKD needs an independent --teacher_model. A self-teacher shares the student EP.')
