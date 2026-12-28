@@ -24,6 +24,9 @@ def uses_shared_reference(configs: 'RecipeConfigs') -> bool:
     """Whether the reference forward lane reuses the policy weights with its adapter disabled."""
     rl = configs.rl
     assert rl is not None
+    # A validated explicit PPO reference must get its own worker group and model.
+    if rl.rl_type == 'ppo' and rl.ref_model:
+        return False
     return has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model
 
 

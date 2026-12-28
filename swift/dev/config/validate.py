@@ -110,7 +110,7 @@ def validate_configs(
     )
     _check_save_total_limit(checkpoint_config, is_megatron)
     _check_logging(logging_config)
-    _check_rl_ref_model(tuner_config, rl_config)
+    _check_rl_ref_model(tuner_config, rl_config, distributed_config)
     _check_rl_advanced(train_config, rl_config, reward_config, rollout_config, distributed_config, model_config)
     _check_online_rl_val_dataset(dataset_config, rl_config)
     _check_grpo_truncation_strategy(template_config, rl_config)
@@ -2040,7 +2040,7 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
         and (not rl_config.teacher_model or rl_config._teacher_dynamic_self))
     shared_ref = (
         rl_config.rl_type == 'ppo' and has_adapter(tuner_config) and not rl_config.ref_adapters
-        and not rl_config.sync_ref_model)
+        and not rl_config.ref_model and not rl_config.sync_ref_model)
     if not (shared_teacher or shared_ref):
         return
     from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
@@ -2050,7 +2050,7 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
     if shared_teacher:
         raise ValueError('FSDPTurbo GKD needs an independent --teacher_model. A self-teacher shares the student EP.')
     if shared_ref:
-        raise ValueError('FSDPTurbo PPO needs an independent reference. Use full tuning or a separate ref adapter.')
+        raise ValueError('FSDPTurbo PPO needs an independent reference. Pass --ref_model or --ref_adapters.')
 
 
 def _check_enable_kernel(model_config: 'ModelConfig', distributed_config: 'DistributedConfig',
@@ -3126,10 +3126,12 @@ def _check_save_total_limit(checkpoint_config: Optional['CheckpointConfig'], is_
             'CheckpointConfig.save_total_limit must be >= 2 on the Megatron backend, matching the legacy CLI.')
 
 
-def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Optional['RLConfig']) -> None:
+def _check_rl_ref_model(tuner_config: Optional['TunerConfig'],
+                        rl_config: Optional['RLConfig'],
+                        distributed_config: Optional['DistributedConfig'] = None) -> None:
     """Reject a reference model passed to an algorithm that has none.
 
-    The refusal half of process._derive_rl_ref_model: --ref_model on CPO/ORPO/LoRA would be ignored.
+    A LoRA policy normally shares its base with the reference. Turbo PPO needs a separate model.
     """
     if rl_config is None:
         return
@@ -3158,6 +3160,12 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Option
     # A beta=0 policy algorithm drops its KL term, so it needs no reference even under full tuning.
     if rl_type in RL_TYPES_DROPPING_REF_AT_BETA_ZERO and rl_config.beta == 0.0:
         uses_ref = False
+    # Turbo PPO keeps a frozen reference on its own mesh, even with a LoRA actor.
+    if (rl_type == 'ppo' and tuner == 'lora' and distributed_config is not None and distributed_config.fsdp
+            and distributed_config.backend == 'hf'):
+        from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
+        uses_ref = uses_ref or uses_fsdpturbo(
+            resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
     if not uses_ref:
         raise ValueError(f'RLConfig.ref_model={rl_config.ref_model!r} is not used by rl_type={rl_type!r}'
                          f' with tuner={tuner!r}: a separate reference is loaded only by '

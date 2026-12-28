@@ -53,8 +53,9 @@ def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file, 
     assert conf['expert_parallel']['ep_size'] == 2
 
 
-@pytest.mark.parametrize('mode', ['sft', 'gkd', 'ppo'])
-def test_cli_retains_expert_backend_for_trainable_role(mode):
+@pytest.mark.parametrize('mode', ['sft', 'gkd', 'ppo', 'grpo'])
+@pytest.mark.parametrize('tuner', ['full', 'lora'])
+def test_cli_retains_expert_backend_for_trainable_role(mode, tuner):
     from swift.dev.cli.rl import parse_rl_configs
     from swift.dev.cli.sft import parse_sft_configs
     from swift.dev.config.process import process_and_validate_configs
@@ -63,21 +64,45 @@ def test_cli_retains_expert_backend_for_trainable_role(mode):
     argv = [
         '--backend', 'hf', '--model', 'Qwen/Qwen3.5-35B-A3B', '--dataset', 'train.jsonl', '--parallel_spec', 'dp4',
         '--fsdp', 'fsdp2', '--fsdp_config',
-        json.dumps({'expert_parallel': ep}), '--torch_dtype', 'bfloat16', '--attn_impl', 'eager', '--tuner', 'full',
+        json.dumps({'expert_parallel': ep}), '--torch_dtype', 'bfloat16', '--attn_impl', 'eager', '--tuner', tuner,
         '--per_device_train_batch_size', '4', '--gradient_accumulation_steps', '1', '--max_length', '512',
         '--max_steps', '4', '--logging_steps', '1', '--save_steps', '2', '--output_dir', 'output/test'
     ]
+    if tuner == 'lora':
+        argv += ['--target_modules', 'q_proj', 'v_proj']
     if mode == 'sft':
         configs = parse_sft_configs(['--mode', 'local', *argv])
     else:
-        extra = (['--teacher_backend', 'model', '--teacher_model', 'Qwen/Qwen3.5-0.8B', '--lmbda', '0']
-                 if mode == 'gkd' else ['--orm', 'reward', '--ref_model', 'reference'])
+        extra = {
+            'gkd': ['--teacher_backend', 'model', '--teacher_model', 'Qwen/Qwen3.5-0.8B', '--lmbda', '0'],
+            'ppo': ['--orm', 'reward', '--ref_model', 'reference'],
+            'grpo': ['--orm', 'accuracy', '--beta', '0', '--num_generations', '2'],
+        }[mode]
         configs = parse_rl_configs(['--mode', 'ray', '--rlhf_type', mode, '--sampler_mode', 'colocate', *extra, *argv])
         assert configs['rl_config'].rl_type == mode
     process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)
     dist = configs['distributed_config']
     assert dist.fsdp_config == {'expert_parallel': ep} and dist.parallel_spec == 'dp4'
     assert dist.mode == ('local' if mode == 'sft' else 'ray')
+    assert (configs['tuner_config'].tuner if configs['tuner_config'] else 'full') == tuner
+    if mode == 'ppo':
+        from swift.dev.recipe.reference import uses_shared_reference
+        cfg = SimpleNamespace(rl=configs['rl_config'], tuner=configs['tuner_config'])
+        assert not uses_shared_reference(cfg)
+        assert cfg.rl.ref_model == 'reference'
+
+
+def test_explicit_ppo_reference_is_scoped_to_turbo():
+    from swift.dev.config import DistributedConfig, RLConfig, TunerConfig
+    from swift.dev.config.validate import _check_rl_ref_model
+
+    dist = DistributedConfig(mode='ray', backend='hf', fsdp='fsdp2')
+    tuner = TunerConfig(tuner='lora')
+    rl = RLConfig(rl_type='ppo', ref_model='frozen')
+    with pytest.raises(ValueError, match='not used'):
+        _check_rl_ref_model(tuner, rl, dist)
+    dist.fsdp_config = {'expert_parallel': {'ep_size': 2, 'token_dispatcher': 'fsdpturbo'}}
+    _check_rl_ref_model(tuner, rl, dist)
 
 
 @pytest.mark.parametrize('role', ['ppo', 'gkd'])

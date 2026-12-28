@@ -431,7 +431,8 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - 🔥fsdp: FSDP2 配置，可设为 `fsdp2` 使用内置配置，或传入自定义配置文件路径；与 DeepSpeed 二选一。默认为 None。 传给 `--fsdp` 的文件必须包含顶层 `fsdp_config` 对象，例如 `{"fsdp_config": {"reshard_after_forward": false}}`。通过 `--fsdp_config` 显式指定的值会覆盖文件中的同名设置。
 - fsdp_config: FSDP 自身的配置（wrap 策略，分片，offload），json 对象或文件。默认为 None。
   - HF MoE 使用拼接的专家权重时，可传 `--backend hf --parallel_spec dp4 --fsdp fsdp2 --fsdp_config '{"expert_parallel":{"enabled":true,"ep_size":2,"expert_compute":"fsdpturbo"}}'`。每个 worker 都要安装配套的 Twinkle 和 FSDPTurbo，详见[专家后端兼容说明](https://github.com/modelscope/twinkle/blob/main/docs/source_zh/组件/训练中间件/Expert-Parallel.md)。删除 `expert_compute` 即恢复 Twinkle 自动选择。独立选项 `token_dispatcher` 默认为 `native`，设为 `fsdpturbo` 可切换成对的 token 分发与合并。
-  - SFT、GKD Student 和 PPO Actor 共用这项配置。Critic 和奖励模型不继承 Actor 的专家并行配置，自动选择专家计算时也遵循这一规则。使用 Turbo 时，GKD 的模型教师和 PPO 的参考模型需要独立构建。采样器教师使用自己的后端。共享同一模型的禁用适配器视图无法单独选择专家后端。RL 仍需 Ray 和采样器。HF 的 V4.1 元数据占位模型不能用于原生 V4.1 训练。参见[四进程示例](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/multi-gpu/torchrun/fsdpturbo.sh)。
+  - SFT、GRPO 和 PPO 的策略模型、GKD 的学生模型均可选择 `--tuner full` 或 `--tuner lora --target_modules q_proj v_proj`。LoRA 请按实际模型选择线性层。在[训练示例](https://github.com/hazelduan/ms-swift/blob/turbo_v5/examples/v5/train/multi-gpu/torchrun/fsdpturbo.sh)中设置 `TUNER=full` 或 `TUNER=lora` 即可切换。
+  - RL 需要 Ray 和采样器，请为辅助模型预留设备。GKD 使用模型教师时需传入独立的 `--teacher_model`。PPO 使用 LoRA 时，传入 `--ref_model "$MODEL"` 独立加载冻结的参考模型。价值和奖励模型各自配置并行布局。GRPO 示例设置 `--beta 0`，无需参考模型。DeepSeek V4.1 需要原生模型与路由。
 - ddp_timeout: 集合通信超时（transformers 后端），单位为秒。默认为 None。
 - ddp_find_unused_parameters: 默认为 None。
 - ddp_broadcast_buffers: 每次前向从 rank 0 广播 buffer；没有 buffer 时关闭可提升吞吐。默认为 None。
