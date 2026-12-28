@@ -94,6 +94,7 @@ class _Driver:
     def state_dict(self, trained_rows=0):
         if self.closed:
             return []  # the dispatch's raw per-worker list after close
+        self.trained_rows = trained_rows
         self.log.append('state')
         return self.state
 
@@ -182,8 +183,10 @@ def test_before_rollout_updates_are_published_before_the_first_delivery(loop):
         colocate=True,
         train_batch=train_batch,
         before_rollout=lambda: loop.append('before') or True,
+        trained_rows=lambda: 4,
     )
-    assert loop == ['publish', 'reclaim', 'before', 'publish', 'batch', 'reclaim', 'train', 'before', 'state', 'close']
+    assert driver.trained_rows == 4
+    assert loop == ['reclaim', 'before', 'publish', 'batch', 'reclaim', 'train', 'before', 'state', 'close']
 
 
 def test_before_rollout_can_stop_without_a_superfluous_publication(loop):
@@ -199,7 +202,46 @@ def test_before_rollout_can_stop_without_a_superfluous_publication(loop):
         train_batch=lambda *_args: None,
         before_rollout=lambda: False,
     )
-    assert loop == ['publish', 'reclaim', 'state', 'close']
+    assert loop == ['reclaim', 'state', 'close']
+
+
+def test_resume_after_offline_draw_publishes_once_before_restoring_driver(loop):
+    state = _rollout_state()
+    state.resume_driver_state = DRIVER_STATE
+    driver = _Driver(loop, DRIVER_STATE)
+
+    def train_batch(*_):
+        loop.append('train')
+        state.global_step += 1
+
+    online.fit_rollout(
+        state,
+        driver,
+        sampler=None,
+        engine=None,
+        rollout_config=SimpleNamespace(parameter_sync_step=1),
+        colocate=False,
+        train_batch=train_batch,
+        before_rollout=lambda: loop.append('draw') or True)
+    assert loop == ['draw', 'publish', 'load', 'batch', 'train', 'draw', 'state', 'close']
+    assert state.resume_driver_state is None
+
+
+def test_offline_stop_preserves_a_pending_resume_cursor(loop):
+    state = _rollout_state()
+    state.resume_driver_state = DRIVER_STATE
+    driver = _Driver(loop, {})
+    online.fit_rollout(
+        state,
+        driver,
+        sampler=None,
+        engine=None,
+        rollout_config=SimpleNamespace(parameter_sync_step=1),
+        colocate=False,
+        train_batch=lambda *_: None,
+        before_rollout=lambda: False)
+    assert loop == ['close']
+    assert state.final_driver_state is DRIVER_STATE
 
 
 def test_a_failed_state_read_before_close_does_not_mask_the_training_error(loop):

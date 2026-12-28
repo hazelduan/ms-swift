@@ -53,6 +53,14 @@ def _check_policy_value_step_alignment(global_step: int, value_state: Optional[d
         raise ValueError('PPO policy and value checkpoints contain different completed-step counts.')
 
 
+def _restore_ema_reference(reference, checkpoint, component_states):
+    """Load reference weights independently of the current synchronization period."""
+    if checkpoint.resume_only_model or not component_states.get('ema_reference', {}).get('saved'):
+        return False
+    reference.load(os.path.join(checkpoint.resume_from_checkpoint, 'ref_model'))
+    return True
+
+
 def save_value_checkpoint(
     model: TrainingModel,
     checkpoint_dir: str,
@@ -199,7 +207,9 @@ def train_mini_batches(
             state.rollout_memory_metrics()
         steps += 1
         if ema_manager is not None and state.global_step % rl_config.ref_model_sync_steps == 0:
-            ema_manager.sync_ema(rl_config.ref_model_mixup_alpha)
+            # Swift specifies the new policy fraction. Twinkle takes the *previous reference* fraction.
+            ema_manager.sync_ema(1.0 - rl_config.ref_model_mixup_alpha)
+            state.ema_reference_updated = True
         state.step_tail(save=save)
     return steps
 
@@ -594,31 +604,38 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
     snapshot_initial_adapter(resources.model, save_knobs.initial_adapter_dir)
 
     def save(name, is_final=False):
+        save_reference = (
+            state.ema_reference_updated and not remote and not configs.distributed.is_megatron
+            and not checkpoint.save_only_model and not checkpoint.no_save_optim)
+        components = rollout_component_states(
+            driver,
+            resources.engine,
+            trained_rows=geometry.trained_rows(state.global_step),
+            final_driver_state=state.final_driver_state)
+        components['training'] = {'micro_step': state.micro_step}
+        components['chord'] = chord_loader.get_state() if chord_loader is not None else {}
+        if save_reference:
+            components['ema_reference'] = {'saved': True}
         path = save_training_step(
             resources.model,
             state.handler,
             name,
             save_knobs,
             consumed_train_samples=state.global_step,
-            component_states={
-                'training': {
-                    'micro_step': state.micro_step
-                },
-                # The expert stream is drawn by this loop, so its loader position is saved here.
-                'chord':
-                chord_loader.get_state() if chord_loader is not None else {},
-                # The prompt stream is iterated by the StreamingDriver actor on its own dataloader
-                # copy, so the driver's own state is what a resume hands back.
-                **rollout_component_states(
-                    driver,
-                    resources.engine,
-                    trained_rows=geometry.trained_rows(state.global_step),
-                    final_driver_state=state.final_driver_state),
-            },
+            component_states=components,
             is_final=is_final,
             requantize_source=configs.model.model
             if resources.critic is None and not has_adapter(configs.tuner) else None,
         )
+        if save_reference:
+            save_training_checkpoint(
+                resources.reference,
+                'ref_model',
+                output_dir=path,
+                no_save_optim=True,
+                no_save_rng=True,
+                safe_serialization=checkpoint.safe_serialization,
+                max_shard_size=checkpoint.max_shard_size)
         if resources.critic is not None:
             if remote:
                 resources.critic.save(
@@ -649,13 +666,15 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         return path
 
     ema = None
-    if rl.sync_ref_model and resources.reference is not None:
+    if rl.sync_ref_model:
+        if resources.reference is None or resources.reference is resources.model:
+            raise ValueError('sync_ref_model requires an independent reference with an active KL term.')
         from twinkle.checkpoint_engine import CheckpointEngineManager
 
         ema = CheckpointEngineManager(
             model=resources.model,
             sampler=resources.reference,
-            mode='standalone',
+            rpc_timeout=rollout.weight_sync_timeout,
             channel='ema:reference' if resources.critic is not None else 'ema',
         )
     chord_loader = build_chord_loader(configs.dataset, rl, template) if rl.chord_sft_dataset else None
@@ -672,6 +691,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
         # The weight manager's saved version is back before the first publication; the driver's own
         # state waits for fit_rollout, which applies it once the restored weights are published.
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=resources.engine)
+        if ema is not None:
+            state.ema_reference_updated = _restore_ema_reference(resources.reference, checkpoint,
+                                                                 progress.component_states)
         if chord_loader is not None:
             chord_loader.load_state(progress.component_states.get('chord'))
         if resources.critic is not None:
@@ -774,7 +796,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 resources.engine,
                 rollout,
                 colocate=resources.colocate,
-                companion_models=(),
+                trained_rows=lambda: geometry.trained_rows(state.global_step),
                 train_batch=train_batch,
                 save=save,
                 # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.

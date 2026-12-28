@@ -432,6 +432,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - fsdp_config: FSDP 自身的配置（wrap 策略，分片，offload），json 对象或文件。默认为 None。
   - HF MoE 使用拼接的专家权重时，可传 `--backend hf --parallel_spec dp4 --fsdp fsdp2 --fsdp_config '{"expert_parallel":{"enabled":true,"ep_size":2,"expert_compute":"fsdpturbo"}}'`。每个 worker 都要安装配套的 Twinkle 和 FSDPTurbo，详见[专家后端兼容说明](https://github.com/modelscope/twinkle/blob/main/docs/source_zh/组件/训练中间件/Expert-Parallel.md)。删除 `expert_compute` 即恢复 Twinkle 自动选择。独立选项 `token_dispatcher` 默认为 `native`，设为 `fsdpturbo` 可切换成对的 token 分发与合并。
   - SFT、GRPO 和 PPO 的策略模型、GKD 的学生模型均可选择 `--tuner full` 或 `--tuner lora --target_modules q_proj v_proj`。LoRA 请按实际模型选择线性层。在[训练示例](https://github.com/hazelduan/ms-swift/blob/turbo_v5/examples/v5/train/multi-gpu/torchrun/fsdpturbo.sh)中设置 `TUNER=full` 或 `TUNER=lora` 即可切换。
+  - HF MoE 拼接专家权重做全量发布或移动平均同步时，Twinkle 需要在 HF 检查点转换前还原专家维度，见[权重发布修复](https://github.com/hazelduan/twinkle/pull/1)。
   - RL 需要 Ray 和采样器，请为辅助模型预留设备。GKD 使用模型教师时需传入独立的 `--teacher_model`。PPO 使用 LoRA 时，传入 `--ref_model "$MODEL"` 独立加载冻结的参考模型。价值和奖励模型各自配置并行布局。GRPO 示例设置 `--beta 0`，无需参考模型。DeepSeek V4.1 需要原生模型与路由。
 - ddp_timeout: 集合通信超时（transformers 后端），单位为秒。默认为 None。
 - ddp_find_unused_parameters: 默认为 None。
@@ -587,6 +588,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - sync_ref_model: 是否定期同步参考模型。默认为 False。
   - ref_model_sync_steps: 同步频率，默认为 512。
   - ref_model_mixup_alpha: 更新时模型与先前参考模型的混合系数，更新公式为 `ref = mixup_alpha * model + (1 - mixup_alpha) * ref_prev`，默认为 0.6。
+  - 使用 GAE 时请设置非零 `--kl_coef`，策略和参考模型采用相同的并行布局。首次移动平均更新后，HF 本地或 Ray 完整训练检查点会额外保存 `ref_model/`，每个检查点可能增加一份完整模型的存储开销。续训时保留 `--sync_ref_model true` 以恢复历史参考权重。仅加载模型会重新开始计算移动平均。 使用 NCCL 做成对的移动平均同步时，建议设置 `--sampler_mode standalone`，将参考模型和策略模型放在各自独立的 GPU 上。
 
 ### PPO参数
 
@@ -669,6 +671,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 ### GKD参数
 
 - lmbda: 控制学生数据比例的参数（即策略内学生生成输出所占的比例）。若为 0，则不使用学生生成数据。默认为 0.5。
+  - 在线 GKD 在首次取样前发布一次权重。纯离线训练可以在不发布权重的情况下完成。最终和编号训练检查点都会记录最后一批已训练的行数。
 - sft_alpha: GKD 中加入 sft_loss 的权重，最后的 loss 为 `gkd_loss + sft_alpha * sft_loss`。默认为 0。
 - gkd_logits_topk: 使用 Top-K logits 计算 KL 散度，可有效降低训练显存峰值。默认为 None，使用完整词表计算。
 - temperature: GKD 学生采样与教师 logprobs、JSD loss 共用的温度，保证行为策略与目标分布一致。未设置时默认为 1.0，且必须大于 0。

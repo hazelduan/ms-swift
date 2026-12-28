@@ -159,6 +159,9 @@ def test_reference_sync_bounds_and_parallel_spec():
     matching the policy's sharding."""
     with pytest.raises(ValueError, match='beta > 0'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.0))
+    with pytest.raises(ValueError, match='kl_coef'):
+        _check_reference_sync(RLConfig(rl_type='ppo', sync_ref_model=True, kl_coef=0.0))
+    _check_reference_sync(RLConfig(rl_type='ppo', sync_ref_model=True, beta=0.0, kl_coef=0.05))
     with pytest.raises(ValueError, match='ref_model_sync_steps'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_sync_steps=0))
     with pytest.raises(ValueError, match='ref_model_mixup_alpha'):

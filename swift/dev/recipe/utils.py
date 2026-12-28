@@ -1026,6 +1026,8 @@ class RolloutStepState(StepState):
         # the pre-close snapshot the final save persists (close makes state_dict unreadable).
         self.resume_driver_state: Optional[dict] = None
         self.final_driver_state: Optional[dict] = None
+        # Once updated, the moving reference can no longer be reconstructed from the original model.
+        self.ema_reference_updated = False
 
     # ------------------------------------------------------------- lifecycle
 

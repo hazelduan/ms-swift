@@ -130,6 +130,7 @@ def fit_rollout(  # noqa: C901
     train_batch: Callable[[TrainingRows, dict], None],
     companion_models: Sequence[TrainingModel] = (),
     before_rollout: Optional[Callable[[], bool]] = None,
+    trained_rows: Optional[Callable[[], int]] = None,
     save: Optional[Callable[[str], Any]] = None,
     merge_and_sync: bool = True,
 ) -> None:
@@ -170,20 +171,16 @@ def fit_rollout(  # noqa: C901
         reclaim_training_devices(state.model, sampler, rollout_config, companion_models=companion_models)
         lent = False
 
-    # GRPO publishes before its loop guard; PPO protects the companion offload, Distill the source draw.
-    initial_outside = not companion_models and before_rollout is None
-    if initial_outside:
-        sync()
     batches = 0
     try:
-        if not initial_outside:
-            sync()
+        # A publication advances the driver's weight version and prompt budget. Prepare the
+        # training devices for offline updates without publishing the pre-update weights.
+        if before_rollout is not None:
             if colocate:
                 reclaim()
-        if before_rollout is not None and not before_rollout():
-            return
-        if not initial_outside:
-            sync()
+            if not before_rollout():
+                return
+        sync()
         if state.resume_driver_state is not None:
             # After the publication above and before the first batch: the saved queries come back
             # as fresh rollouts, so they must generate with the restored weights.
@@ -215,7 +212,12 @@ def fit_rollout(  # noqa: C901
     finally:
         # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
         # the driver's state beforehand so the final checkpoint save can persist it.
-        state.final_driver_state = streaming_driver_state(driver)
+        # Use the same delivery offset as numbered saves. An offline-only resume may
+        # stop before publishing anything, in which case the old cursor is still pending.
+        state.final_driver_state = state.resume_driver_state
+        if state.final_driver_state is None:
+            state.final_driver_state = streaming_driver_state(
+                driver, trained_rows=trained_rows() if trained_rows else 0)
         stats = close_driver_preserving_error(driver)
         state.stream_stats = stats
         if lent:

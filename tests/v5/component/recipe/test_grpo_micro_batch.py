@@ -373,7 +373,7 @@ def test_replays_share_update_windows_and_drop_only_the_final_tail():
         rl_type='grpo',
         num_iterations=2,
         ref_model_sync_steps=2,
-        ref_model_mixup_alpha=0.5,
+        ref_model_mixup_alpha=0.75,
         enable_sampling_replay=True,
         router_replay_mode='R3',
         sdar_loss_coef=0.1,
@@ -395,7 +395,20 @@ def test_replays_share_update_windows_and_drop_only_the_final_tail():
     assert state.model.steps == state.global_step == 3
     assert state.micro_step == 12
     assert state.saved == ['1', '2', '3']
-    assert synced == [0.5]
+    assert synced == [0.25]
+    assert state.ema_reference_updated
+
+
+def test_resume_moving_reference_uses_checkpoint_marker(tmp_path):
+    calls = []
+    reference = SimpleNamespace(load=calls.append)
+    checkpoint = SimpleNamespace(resume_from_checkpoint=str(tmp_path), resume_only_model=False)
+    stored = {'ema_reference': {'saved': True}}
+    assert not policy._restore_ema_reference(reference, checkpoint, {})
+    assert policy._restore_ema_reference(reference, checkpoint, stored)
+    checkpoint.resume_only_model = True
+    assert not policy._restore_ema_reference(reference, checkpoint, stored)
+    assert calls == [str(tmp_path / 'ref_model')]
 
 
 @pytest.mark.parametrize('count, iterations', [(0, 3), (4, 4), (12, 2), (28, 2), (36, 1)])

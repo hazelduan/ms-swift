@@ -1320,12 +1320,17 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         return
     if not cfg.sync_ref_model:
         return
-    if cfg.beta in (None, 0, 0.0):
+    from .process import normalize_advantage_estimator
+    normalize_advantage_estimator(cfg)
+    if cfg.advantage_estimator == 'gae':
+        if not cfg.kl_coef:
+            raise ValueError('sync_ref_model requires a nonzero kl_coef for GAE.')
+    elif not cfg.beta or cfg.calculate_KL is False:
         raise ValueError('sync_ref_model requires beta > 0 and an active reference model.')
     if cfg.ref_model_sync_steps < 1:
         raise ValueError('ref_model_sync_steps must be >= 1.')
     if not 0.0 < cfg.ref_model_mixup_alpha <= 1.0:
-        raise ValueError('ref_model_mixup_alpha must be in (0, 1]; 0 would discard the reference entirely.')
+        raise ValueError('ref_model_mixup_alpha must be in (0, 1]. It sets the new policy fraction.')
     # Paired EMA requires both sides to have IDENTICAL sharding. When ref_parallel_spec is explicit it
     # has to describe the policy's layout (parallel_spec, else the per-axis knobs); None inherits it.
     if cfg.ref_parallel_spec is not None and distributed_config is not None:

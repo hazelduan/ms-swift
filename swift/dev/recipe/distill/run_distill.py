@@ -207,9 +207,23 @@ def run_distill(
     # The driver's last delivery stays unacknowledged until the next pull: a checkpoint inside an
     # off-policy block must not mark that fully-trained delivery as partly trained (double training).
     training_driver_batch = False
+    last_delivery_rows = 0
     # Optimizer steps left in the off-policy block (0 outside one); tells a resume to finish the
     # block off-policy instead of drawing a new source.
     off_steps_left = 0
+
+    def checkpoint_states():
+        snapshot = state.final_driver_state if state.final_driver_state is not None else state.resume_driver_state
+        trained = geometry.trained_rows(state.global_step) if training_driver_batch else last_delivery_rows
+        return {
+            **rollout_component_states(driver, cluster.engine, trained_rows=trained, final_driver_state=snapshot),
+            OFF_POLICY_STATE_KEY: {
+                'draws': draws,
+                'loader': off_policy.get_state(),
+                'steps_left': off_steps_left
+            },
+        }
+
     ckpts = Checkpointer(
         cluster.model,
         state,
@@ -218,18 +232,7 @@ def run_distill(
         distributed_config,
         tuner_config,
         output_dir=output_dir,
-        component_states=lambda: {
-            **rollout_component_states(
-                driver,
-                cluster.engine,
-                trained_rows=geometry.trained_rows(state.global_step) if training_driver_batch else batch_size,
-                final_driver_state=state.final_driver_state),
-            OFF_POLICY_STATE_KEY: {
-                'draws': draws,
-                'loader': off_policy.get_state(),
-                'steps_left': off_steps_left
-            },
-        },
+        component_states=checkpoint_states,
         args_writer=lambda path: write_ckpt_args_json(
             path,
             None,
@@ -323,7 +326,7 @@ def run_distill(
         return False
 
     def train_batch(batch, batch_facts):
-        nonlocal training_driver_batch
+        nonlocal training_driver_batch, last_delivery_rows
         training_driver_batch = True
         try:
             lengths = [
@@ -341,6 +344,7 @@ def run_distill(
                 topk=rl_config.gkd_logits_topk,
                 sft_alpha=rl_config.sft_alpha,
                 save=ckpts.save)
+            last_delivery_rows = geometry.trained_rows(state.global_step)
         finally:
             training_driver_batch = False
 
@@ -355,6 +359,7 @@ def run_distill(
             colocate=cluster.colocate,
             train_batch=train_batch,
             before_rollout=train_off_policy,
+            trained_rows=lambda: last_delivery_rows,
             save=ckpts.save,
             # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
             merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, tuner_config),
