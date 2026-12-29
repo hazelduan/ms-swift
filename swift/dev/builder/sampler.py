@@ -458,6 +458,9 @@ def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) ->
     """
     if backend not in ('vllm', 'sglang') or tuner_config is None or tuner_config.tuner != 'lora':
         return False
+    # SGLang publishes the base alone on its first sync. A warm start needs the adapter on that batch too.
+    if backend == 'sglang' and tuner_config.adapters:
+        return False
     return not (tuner_config.use_dora or tuner_config.lora_bias != 'none' or tuner_config.modules_to_save)
 
 

@@ -124,6 +124,34 @@ def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None):
                               f'QuantizeConfig; LoRA+ is the "lorap" optimizer, not a tuner.)')
 
 
+def training_adapter_path(cfg: Optional[TunerConfig], *, task_type: Optional[str]) -> Optional[str]:
+    """Validate the LoRA weights against the adapter the HF training strategy will construct."""
+    if cfg is None or cfg.tuner != 'lora' or not cfg.adapters:
+        return None
+    if len(cfg.adapters) != 1:
+        raise ValueError('HF LoRA training accepts a single --adapters path.')
+    from peft import PeftConfig, PeftType
+
+    path = cfg.adapters[0]
+    source = PeftConfig.from_pretrained(path)
+    if source.peft_type != PeftType.LORA:
+        raise ValueError('--tuner lora requires a LoRA checkpoint for --adapters.')
+    if is_base_modifying_init(source.init_lora_weights) or is_base_modifying_init(cfg.init_weights):
+        raise ValueError('Use a converted LoRA adapter and a non-base-modifying initializer for --adapters.')
+    # Loading tensors alone cannot recover the scale, and a different target set may leave fresh weights.
+    target = _build_adapter_config(cfg, task_type=task_type)
+    fields = ('r', 'lora_alpha', 'use_rslora', 'use_dora', 'bias', 'target_modules', 'target_parameters',
+              'alora_invocation_tokens', 'rank_pattern', 'alpha_pattern', 'exclude_modules', 'layers_to_transform',
+              'layers_pattern', 'trainable_token_indices', 'lora_bias')
+    mismatch = [key for key in fields if getattr(source, key, None) != getattr(target, key, None)]
+    if set(source.modules_to_save or []) != set(target.modules_to_save or []):
+        mismatch.append('modules_to_save')
+    if mismatch:
+        raise ValueError(f'--adapters LoRA configuration differs from training in {", ".join(mismatch)}. '
+                         'Match the training options to adapter_config.json.')
+    return path
+
+
 def apply_tuner(
     model: TrainableModel,
     tuner_cfg: TunerConfig,

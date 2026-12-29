@@ -229,3 +229,69 @@ def test_ppo_reference_follows_kl_coef_not_the_critic():
     assert 'ref' in [name for name, _ in with_ref]
     assert 'critic' in [name for name, _ in without_ref]
     assert 'ref' not in [name for name, _ in without_ref]
+
+
+@pytest.mark.parametrize('mode,resume', [('local', False), ('ray', False), ('local', True)])
+def test_hf_training_loads_only_initial_policy_weights(tmp_path, monkeypatch, mode, resume):
+    from peft import LoraConfig
+    from unittest.mock import Mock
+
+    from swift.dev.recipe.preparation import prepare_training_model
+
+    LoraConfig(r=4, lora_alpha=8, target_modules=['q_proj', 'v_proj']).save_pretrained(tmp_path)
+    tuner = TunerConfig(adapters=[str(tmp_path)], lora_rank=4, lora_alpha=8, target_modules=['v_proj', 'q_proj'])
+    configs = _configs(
+        distributed=DistributedConfig(mode=mode, backend='hf'),
+        tuner=tuner,
+        checkpoint=CheckpointConfig(resume_from_checkpoint='later' if resume else None),
+        rl=RLConfig(rl_type='grpo') if mode == 'ray' else None)
+    model = Mock()
+    monkeypatch.setattr('swift.dev.builder.build_model', lambda *args, **kw: model)
+    monkeypatch.setattr('swift.dev.builder.optimizer.configure_optimizer', lambda *args, **kw: None)
+    template = SimpleNamespace(task_type='causal_lm', multimodal_graph_adapter=None, tokenizer=None)
+    prepare_training_model(configs, template, num_training_steps=10, configure_loss=lambda model: None)
+    if resume:
+        model.load.assert_not_called()
+    else:
+        model.load.assert_called_once_with(str(tmp_path), adapter_name='default', load_optimizer=False)
+
+
+@pytest.mark.parametrize('override,error', [
+    (dict(lora_alpha=16), 'lora_alpha'),
+    (dict(lora_rank=8), 'differs'),
+    (dict(modules_to_save=['lm_head']), 'modules_to_save'),
+    (dict(use_rslora=True), 'use_rslora'),
+    (dict(target_modules=['v_proj']), 'target_modules'),
+    (dict(init_weights='pissa'), 'converted LoRA'),
+    (dict(adapters=['one', 'two']), 'single'),
+])
+def test_hf_training_rejects_incompatible_lora(tmp_path, override, error):
+    from peft import LoraConfig
+
+    from swift.dev.builder.adapter import training_adapter_path
+
+    LoraConfig(r=4, lora_alpha=8, target_modules=['q_proj']).save_pretrained(tmp_path)
+    args = dict(adapters=[str(tmp_path)], lora_rank=4, lora_alpha=8, target_modules=['q_proj'])
+    with pytest.raises(ValueError, match=error):
+        training_adapter_path(TunerConfig(**{**args, **override}), task_type='causal_lm')
+
+
+def test_warm_lora_is_present_on_first_rollout():
+    from swift.dev.builder.sampler import supports_synced_lora
+
+    warm = TunerConfig(adapters=['trained'])
+    assert not supports_synced_lora('sglang', warm)
+    assert supports_synced_lora('sglang', TunerConfig())
+    assert supports_synced_lora('vllm', warm)
+
+
+@pytest.mark.parametrize('kind', ['adaptive', 'base_modifying'])
+def test_hf_warm_start_requires_a_standard_lora(tmp_path, kind):
+    from peft import AdaLoraConfig, LoraConfig
+
+    from swift.dev.builder.adapter import training_adapter_path
+
+    source = AdaLoraConfig(total_step=100) if kind == 'adaptive' else LoraConfig(init_lora_weights='olora')
+    source.save_pretrained(tmp_path)
+    with pytest.raises(ValueError, match='LoRA checkpoint' if kind == 'adaptive' else 'converted LoRA'):
+        training_adapter_path(TunerConfig(adapters=[str(tmp_path)]), task_type='causal_lm')

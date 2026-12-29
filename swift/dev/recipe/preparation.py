@@ -77,7 +77,7 @@ def prepare_training_model(
 ) -> TrainingModel:
     """Prepare parameters and loss before the optimizer; metrics attach after it."""
     from swift.dev.builder import apply_full_param_freeze, build_model
-    from swift.dev.builder.adapter import apply_tuner
+    from swift.dev.builder.adapter import apply_tuner, training_adapter_path
     from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.builder.remote import configure_remote_processor
     from swift.dev.config import TunerConfig
@@ -92,6 +92,10 @@ def prepare_training_model(
     # Full-parameter training reads tower-freeze knobs off a full TunerConfig; the CLI folds the
     # default to None, so rebuild it here. An adapter config passes through untouched.
     full_tuner = tuner_config if tuner_config is not None else TunerConfig(tuner='full')
+    adapter_path = None
+    if (not remote and distributed_config.backend in (None, 'hf')
+            and not (configs.checkpoint and configs.checkpoint.resume_from_checkpoint)):
+        adapter_path = training_adapter_path(tuner_config, task_type=template.task_type)
     model = build_model(
         build_config,
         distributed_config,
@@ -158,6 +162,9 @@ def prepare_training_model(
         tuner_config=tuner_config,
         plugin_config=None,
     )
+    if adapter_path:
+        # Load the policy only. The PPO critic shares the tuner settings but has its own weights.
+        model.load(adapter_path, adapter_name='default', load_optimizer=False)
     if configure_metric is not None:
         configure_metric(model)
     return model

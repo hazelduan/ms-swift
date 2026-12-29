@@ -264,7 +264,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 ## 微调参数
 
 - 🔥tuner: 可选为 `lora`，`full`，`trainable_tokens`。默认为 `lora`。QLoRA，DoRA，rsLoRA 是 LoRA 的开关，不是独立的 tuner。
-- 🔥adapters: adapter 的 id/path 的 list。默认为 `[]`。通常用于推理/部署命令：`swift infer --model <model_id_or_path> --adapters <adapter_id_or_path>`；也用于继续训练，与 `resume_from_checkpoint` 的区别是**只读取 adapter 权重**，不加载优化器和随机种子，不跳过已训练的数据。
+- 🔥adapters: adapter 的 id/path 的 list。默认为 `[]`。通常用于推理/部署命令：`swift infer --model <model_id_or_path> --adapters <adapter_id_or_path>`；也用于继续训练，与 `resume_from_checkpoint` 的区别是**只读取 adapter 权重**，不加载优化器和随机种子，不跳过已训练的数据。 HF 后端在本地或 Ray 训练时支持从一个普通 LoRA 目录继续训练。请将 rank、alpha 等结构选项设为与 `adapter_config.json` 一致。若训练时展开了 `all-linear`，请通过 `--target_modules` 指定保存的模块列表，或通过 `--target_regex` 指定保存的正则表达式。PiSSA、OLoRA 等需要先转换为普通 LoRA。同时指定 `--resume_from_checkpoint` 时，训练权重以该检查点为准。
   - `--model` 后接完整权重目录（含 model.safetensors，tokenizer，config），`--adapters` 后接增量 adapter 目录（含 adapter_model.safetensors）。
   - `swift deploy` 支持 `--adapters name=path` 为每个 adapter 指定服务名。
 - 🔥freeze_llm: 只对多模态模型生效。全参数训练时冻结 LLM；LoRA 且 `target_modules` 为 `all-linear` 时不在 LLM 上添加 LoRA。默认为 False。
