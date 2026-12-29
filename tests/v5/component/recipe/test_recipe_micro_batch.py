@@ -841,3 +841,33 @@ def test_policy_recipe_positional_contract_is_one_configs_dataclass():
     tail = params[len(positional):]
     assert [p.name for p in tail] == ['output_dir', '_save_final']
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in tail)
+
+
+@pytest.mark.parametrize('size,by_epoch,early', [(9, False, False), (5, False, True), (5, True, False),
+                                                 (4, True, False), (3, True, False)])
+def test_supervised_final_cursor_stops_at_the_last_update(size, by_epoch, early):
+
+    class Loader:
+        offset = 0
+
+        def __iter__(self):
+            while self.offset < size:
+                self.offset += 1
+                yield [self.offset]
+
+        def get_state(self):
+            return {'offset': self.offset}
+
+        def load_state(self, state):
+            self.offset = state['offset']
+
+    loader = Loader()
+    progress = state(max_steps=2 if early else 1)
+    progress.save_on_epoch_end = by_epoch
+    progress.should_stop = lambda: early and progress.global_step == 1
+    saved = []
+    fit_supervised(
+        progress, loader, TrainConfig(), start_epoch=0, update_step=lambda group: progress.record(), save=saved.append)
+    assert progress.global_step == 1
+    assert loader.offset == progress.micro_step == min(size, progress.ga)
+    assert saved == (['checkpoint-1'] if by_epoch and size <= progress.ga else [])

@@ -254,6 +254,19 @@ class _Evaluation:
             self.evaluate()
 
 
+def _at_epoch_end(dataloader: Any, batches: Any) -> bool:
+    """Probe an exact epoch boundary only for epoch saves, preserving the checkpoint cursor."""
+    get_state = getattr(dataloader, 'get_state', None)
+    cursor = get_state() if get_state is not None else None
+    try:
+        next(batches)
+    except StopIteration:
+        return True
+    if cursor is not None:
+        dataloader.load_state(cursor)
+    return False
+
+
 def fit_supervised(
     state: StepState,
     dataloader: Any,
@@ -277,15 +290,16 @@ def fit_supervised(
         state.handler.on_epoch_begin()
         updates = 0
         exhausted = True
-        for group, batch_count in grouped_training_batches(dataloader, state.ga):
-            # Check the budget BEFORE consuming the batch: a budget landing on the epoch's last batch exhausts
-            # the iterator naturally (a completed boundary), while a mid-epoch cut finds a further batch.
-            if state.reached_max() or state.should_stop():
-                exhausted = False
-                break
+        batches = (batch for batch in dataloader) if not state.should_stop() else iter(())
+        for group, batch_count in grouped_training_batches(batches, state.ga):
             state.micro_step += batch_count
             update_step(group)
             updates += 1
+            if state.reached_max() or state.should_stop():
+                # A new group would advance the saved cursor past examples we never trained on.
+                if state.save_on_epoch_end and save is not None and batch_count == state.ga:
+                    exhausted = _at_epoch_end(dataloader, batches)
+                break
         resumed_tail = epoch == start_epoch and state.global_step > 0
         if not updates and not resumed_tail and not state.reached_max() and not state.should_stop():
             raise ValueError(f'Epoch {epoch} yielded no training batches; no optimizer update is possible.')
