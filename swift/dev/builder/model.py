@@ -57,7 +57,6 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
     import torch
 
     from swift.dev.model.loader import resolve_loader_cls, resolve_model_info
-    from swift.dev.utils import HfConfigFactory
 
     # Vision preprocessing overrides go through env so the loader's patch_qwen_vl_utils (read via
     # get_env_args) picks them up inside the worker's process_tokenizer across the Ray boundary.
@@ -1246,8 +1245,13 @@ def _build_transformers_model(
         fsdp_config = copy.deepcopy(resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
         if not inherit_expert_parallel:
             fsdp_config.pop('expert_parallel', None)
-        elif uses_fsdpturbo(fsdp_config) and model_loader is not None and model_loader.requires_native_experts:
-            raise ValueError(f'{model_loader.model_type} requires its native model and router for expert parallelism.')
+            fsdp_config.pop('quantization_plan', None)
+        elif model_loader is not None and model_loader.requires_native_experts:
+            plan = fsdp_config.get('quantization_plan') or {}
+            if uses_fsdpturbo(fsdp_config) or any(c.startswith('quantize.moe.') for c in plan.get('converters', ())):
+                raise ValueError(
+                    f'{model_loader.model_type} requires its native model and router for expert parallelism'
+                    ' and MoE QAT.')
         frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
         if frozen_towers:
             fsdp_config['ignored_modules'] = frozen_towers

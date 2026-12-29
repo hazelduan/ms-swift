@@ -94,7 +94,13 @@ def validate_configs(
     _check_load_quantization(
         model_config, distributed_config, tuner_config, quantize_config, is_megatron, training=training)
     _check_megatron_fsdp(distributed_config, is_megatron)
-    _check_fsdp_config(distributed_config, rl_config, tuner_config)
+    _check_fsdp_config(
+        distributed_config,
+        rl_config,
+        tuner_config,
+        quantize_config=quantize_config,
+        train_config=train_config,
+        training=training)
     _check_enable_kernel(model_config, distributed_config, is_megatron)
     _check_cp_partition_mode(distributed_config, is_megatron)
     _check_selective_recompute(distributed_config, is_megatron)
@@ -2032,7 +2038,11 @@ def _check_megatron_fsdp(distributed_config: 'DistributedConfig', is_megatron: b
 
 def _check_fsdp_config(distributed_config: 'DistributedConfig',
                        rl_config: Optional['RLConfig'] = None,
-                       tuner_config: Optional['TunerConfig'] = None) -> None:
+                       tuner_config: Optional['TunerConfig'] = None,
+                       *,
+                       quantize_config: Optional['QuantizeConfig'] = None,
+                       train_config: Optional['TrainConfig'] = None,
+                       training: bool = True) -> None:
     """--fsdp/--fsdp_config only reach a strategy when they select one; refuse the dead combinations."""
     if distributed_config.fsdp and distributed_config.deepspeed:
         # The builder resolves deepspeed first, so FSDP under a ZeRO config is silently ignored.
@@ -2042,7 +2052,23 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
         raise ValueError('DistributedConfig.fsdp_config is only consumed together with --fsdp (it selects the FSDP '
                          'strategy); without --fsdp the config is silently ignored. Add --fsdp fsdp2 (or a custom '
                          'config file path), or drop --fsdp_config.')
-    if not distributed_config.fsdp or rl_config is None:
+    if not distributed_config.fsdp:
+        return
+    from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
+
+    config = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
+    plan = config.get('quantization_plan')
+    if plan is not None:
+        if not training or distributed_config.backend != 'hf' or distributed_config.mode == 'remote':
+            raise ValueError('FSDPTurbo QAT requires HF training with native FSDP in local or ray mode.')
+        if quantize_config is not None and quantize_config.quant_method is not None:
+            raise ValueError('FSDPTurbo QAT requires floating-point weights. Remove --quant_method.')
+        if any(c.endswith('.w4a16') for c in plan['converters']):
+            if rl_config is not None or (train_config is not None and
+                                         (train_config.eval_on_start
+                                          or train_config.eval_strategy not in (None, 'no'))):
+                raise ValueError('W4A16 QAT cannot run forward-only scoring or evaluation. Use W8A16 or MoE W4A8.')
+    if rl_config is None:
         return
     shared_teacher = (
         rl_config.rl_type == 'gkd' and rl_config.teacher_backend == 'model'
@@ -2052,12 +2078,11 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
         and not rl_config.ref_model and not rl_config.sync_ref_model)
     if not (shared_teacher or shared_ref):
         return
-    from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
-
-    if not uses_fsdpturbo(resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)):
+    if not uses_fsdpturbo(config) and plan is None:
         return
     if shared_teacher:
-        raise ValueError('FSDPTurbo GKD needs an independent --teacher_model. A self-teacher shares the student EP.')
+        raise ValueError(
+            'FSDPTurbo GKD needs an independent --teacher_model to isolate the student EP or QAT settings.')
     if shared_ref:
         raise ValueError('FSDPTurbo PPO needs an independent reference. Pass --ref_model or --ref_adapters.')
 
@@ -3173,8 +3198,8 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'],
     if (rl_type == 'ppo' and tuner == 'lora' and distributed_config is not None and distributed_config.fsdp
             and distributed_config.backend == 'hf'):
         from swift.dev.utils.utils import resolve_fsdp_config, uses_fsdpturbo
-        uses_ref = uses_ref or uses_fsdpturbo(
-            resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config))
+        config = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
+        uses_ref = uses_ref or uses_fsdpturbo(config) or config.get('quantization_plan') is not None
     if not uses_ref:
         raise ValueError(f'RLConfig.ref_model={rl_config.ref_model!r} is not used by rl_type={rl_type!r}'
                          f' with tuner={tuner!r}: a separate reference is loaded only by '

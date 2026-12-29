@@ -30,6 +30,10 @@ def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file, 
             'rank_order': 'contiguous',
             **backend
         },
+        'quantization_plan': {
+            'converters': ['quantize.linear.w8a16'],
+            'quant_apply_modules': ['*.layers.{*}']
+        },
         'reshard_after_forward': False
     }
     filename = tmp_path / 'fsdp.json'
@@ -47,24 +51,33 @@ def test_only_policy_inherits_expert_parallel(tmp_path, monkeypatch, from_file, 
         assert actor['strategy'] == 'native_fsdp'
         assert actor['fsdp_config']['expert_parallel'] == conf['expert_parallel']
         assert 'expert_parallel' not in auxiliary['fsdp_config']
+        assert actor['fsdp_config']['quantization_plan'] == conf['quantization_plan']
+        assert 'quantization_plan' not in auxiliary['fsdp_config']
         assert auxiliary['fsdp_config']['reshard_after_forward'] is False
         actor['fsdp_config']['expert_parallel']['ep_size'] = 3
         assert builder.build_model(config, dist)['fsdp_config']['expert_parallel']['ep_size'] == 2
     assert conf['expert_parallel']['ep_size'] == 2
 
 
+@pytest.mark.parametrize('qat', [False, True])
 @pytest.mark.parametrize('mode', ['sft', 'gkd', 'ppo', 'grpo'])
 @pytest.mark.parametrize('tuner', ['full', 'lora'])
-def test_cli_retains_expert_backend_for_trainable_role(mode, tuner):
+def test_cli_retains_expert_backend_for_trainable_role(mode, tuner, qat):
     from swift.dev.cli.rl import parse_rl_configs
     from swift.dev.cli.sft import parse_sft_configs
     from swift.dev.config.process import process_and_validate_configs
 
     ep = {'ep_size': 2, 'rank_order': 'contiguous', 'expert_compute': 'fsdpturbo', 'token_dispatcher': 'native'}
+    fsdp = {'expert_parallel': ep}
+    if qat:
+        fsdp['quantization_plan'] = {
+            'converters': ['quantize.linear.w8a16', 'quantize.moe.w8a16'],
+            'quant_apply_modules': ['model.language_model.layers.{*}'],
+        }
     argv = [
         '--backend', 'hf', '--model', 'Qwen/Qwen3.5-35B-A3B', '--dataset', 'train.jsonl', '--parallel_spec', 'dp4',
         '--fsdp', 'fsdp2', '--fsdp_config',
-        json.dumps({'expert_parallel': ep}), '--torch_dtype', 'bfloat16', '--attn_impl', 'eager', '--tuner', tuner,
+        json.dumps(fsdp), '--torch_dtype', 'bfloat16', '--attn_impl', 'eager', '--tuner', tuner,
         '--per_device_train_batch_size', '4', '--gradient_accumulation_steps', '1', '--max_length', '512',
         '--max_steps', '4', '--logging_steps', '1', '--save_steps', '2', '--output_dir', 'output/test'
     ]
@@ -82,7 +95,7 @@ def test_cli_retains_expert_backend_for_trainable_role(mode, tuner):
         assert configs['rl_config'].rl_type == mode
     process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)
     dist = configs['distributed_config']
-    assert dist.fsdp_config == {'expert_parallel': ep} and dist.parallel_spec == 'dp4'
+    assert dist.fsdp_config == fsdp and dist.parallel_spec == 'dp4'
     assert dist.mode == ('local' if mode == 'sft' else 'ray')
     assert (configs['tuner_config'].tuner if configs['tuner_config'] else 'full') == tuner
     if mode == 'ppo':
@@ -147,12 +160,25 @@ def test_sampler_teacher_does_not_share_student_expert_mesh():
     _check_fsdp_config(dist, rl)
 
 
-def test_native_router_cannot_use_hf_expert_backend(monkeypatch):
+@pytest.mark.parametrize('config', [
+    {
+        'expert_parallel': {
+            'expert_compute': 'fsdpturbo'
+        }
+    },
+    {
+        'quantization_plan': {
+            'converters': ['quantize.moe.w4a8'],
+            'quant_apply_modules': ['*.experts']
+        }
+    },
+])
+def test_native_router_cannot_use_hf_expert_backend(monkeypatch, config):
     from swift.dev.builder import model as builder
     from swift.dev.config import DistributedConfig, ModelConfig
     from swift.dev.model.loader.deepseek import DeepseekV41Loader
 
-    dist = DistributedConfig(mode='ray', fsdp='fsdp2', fsdp_config={'expert_parallel': {'expert_compute': 'fsdpturbo'}})
+    dist = DistributedConfig(mode='ray', fsdp='fsdp2', fsdp_config=config)
     monkeypatch.setattr('swift.dev.utils.hub.safe_snapshot_download', lambda x, **kw: x)
     monkeypatch.setattr(builder, '_resolve_model_loader', lambda *a, **kw: DeepseekV41Loader)
     monkeypatch.setattr(builder, '_build_hf_config', lambda *a: SimpleNamespace(model_type='deepseek_v41'))
@@ -185,3 +211,23 @@ def test_unplaced_scalar_reward_does_not_reuse_actor_experts(monkeypatch):
     _build_frozen_reward_model(spec, ModelConfig(model='policy'), TemplateConfig(), distributed_config=dist)
     assert build.call_args.kwargs['inherit_expert_parallel'] is False
     assert dist.fsdp_config['expert_parallel']['expert_compute'] == 'fsdpturbo'
+
+
+def test_qat_rejects_incompatible_load_and_forward_only_modes():
+    from swift.dev.config import DistributedConfig, RLConfig
+    from swift.dev.config.validate import _check_fsdp_config
+
+    plan = {'converters': ['quantize.linear.w4a16'], 'quant_apply_modules': ['*.layers.{*}']}
+    dist = DistributedConfig(mode='ray', backend='hf', fsdp='fsdp2', fsdp_config={'quantization_plan': plan})
+    _check_fsdp_config(dist)
+    with pytest.raises(ValueError, match='quant_method'):
+        _check_fsdp_config(dist, quantize_config=SimpleNamespace(quant_method='bnb'))
+    with pytest.raises(ValueError, match='forward-only'):
+        _check_fsdp_config(dist, RLConfig(rl_type='grpo'))
+    with pytest.raises(ValueError, match='HF training'):
+        _check_fsdp_config(dist, training=False)
+    with pytest.raises(ValueError, match='evaluation'):
+        _check_fsdp_config(dist, train_config=SimpleNamespace(eval_on_start=False, eval_strategy='steps'))
+    plan['converters'] = ['quantize.linear.w8a16']
+    with pytest.raises(ValueError, match='independent'):
+        _check_fsdp_config(dist, RLConfig(rl_type='gkd', teacher_backend='model'))

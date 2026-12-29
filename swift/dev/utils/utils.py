@@ -291,6 +291,11 @@ def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Opt
     ep = resolved.get('expert_parallel')
     if ep is not None and not isinstance(ep, dict):
         raise ValueError('fsdp_config.expert_parallel must be a JSON object.')
+    plan = resolved.get('quantization_plan')
+    if plan is not None:
+        from twinkle.model.transformers.fsdpturbo_qat import validate_qat_plan
+        compute = ep.get('expert_compute', 'auto') if ep and ep.get('enabled', True) else None
+        validate_qat_plan(plan, expert_compute=compute)
     return resolved
 
 
