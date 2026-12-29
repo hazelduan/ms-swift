@@ -231,12 +231,16 @@ class MyAgent(HarnessPlugin):
 
 | 任务 | `--loss` 可选值 |
 | --- | --- |
-| 预训练，SFT | `cross_entropy`（默认）。同时开启 `--use_liger_kernel` 且 `liger_kernel_config` 含 `fused_linear_cross_entropy` 时走 Liger 融合 CE；`--enable_channel_loss`，`--enable_dft_loss` 改变聚合方式 |
+| 预训练，SFT | `cross_entropy`（默认）、`selective_cross_entropy`（仅 HF）。同时开启 `--use_liger_kernel` 且 `liger_kernel_config` 含 `fused_linear_cross_entropy` 时走 Liger 融合 CE；`--enable_channel_loss`，`--enable_dft_loss` 改变聚合方式 |
 | Embedding | `infonce`（默认），`cosine_similarity`，`contrastive`，`online_contrastive` |
 | Reranker | `pointwise_reranker`（默认），`listwise_reranker` |
 | 序列分类，回归 | 不设置，由 `problem_type` 决定：回归 MSE，单标签 CE，多标签 BCE |
 | 决策 | `scoring`（默认），`distill_rps`，`smooth_brier`，`ce_rps` |
 | 在线 RL | 不设置，由 `--rl_type` 决定；GRPO 的变体用 `--loss_type` 选 `grpo`，`gspo`，`cispo`，`dis`，`bnpo`，`dr_grpo`，`real`，`gpg`，`dapo`，`fipo`，`sapo`，`dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov` |
+
+长提示、短回答的 HF 因果语言模型训练可以使用 `--loss selective_cross_entropy`。训练节点需安装配套的 Twinkle，模型的 `logits_to_keep` 参数须支持位置张量。仅计算损失时，输出层只投影微批中至少有一个样本受监督的位置。提示词仍参与注意力计算。评估和显式请求输出时保留完整序列。
+
+全参和 LoRA 均可使用 token 权重及 DFT。忽略标签需要设为 `-100`，请关闭标签平滑、分通道损失、Liger 融合线性交叉熵、序列并行、上下文并行及虚拟提示词。投影行数变化可能造成 BF16 舍入差异。多数位置都有监督时，建议使用默认损失，省去筛选开销。
 
 自定义 loss 是 twinkle `Loss` 子类，用 `@register_loss('名字')` 注册后 `--loss 名字` 选择。`__call__` 接收编码后的 batch `inputs`（含 `labels`，`loss_scale`）和模型输出 `outputs`（含 `logps`，需要 logits 时设 `require_logits = True`），返回 `LossOutput`，其中 `loss` 是标量 tensor，`num_tokens` 是本 batch 参与损失的 token 数，用于跨 step 归一化。SFT 的 loss 构造时还会收到 `reduction='sum'`，`dft`，`label_smoothing`，Embedding 收到 `mrl_dims`，构造函数要能接收这些参数；继承同名内置 loss（如 `CrossEntropyLoss`）改写 `__call__` 最省事：
 

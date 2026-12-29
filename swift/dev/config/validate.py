@@ -40,6 +40,10 @@ def validate_configs(
     from .process import normalize_rl_type
 
     normalize_rl_type(rl_config)
+    if train_config.loss == 'selective_cross_entropy' and (rl_config is not None
+                                                           or model_config.task_type not in (None, 'causal_lm')
+                                                           or distributed_config.backend not in (None, 'hf')):
+        raise ValueError('selective_cross_entropy requires supervised causal LM training on the HF backend.')
     if rl_config is not None and rl_config.rl_type == 'real':
         # REAL is its own rl_type; only its group geometry needs the extra check here.
         _check_real_groups(rl_config, train_config, rollout_config)

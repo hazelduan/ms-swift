@@ -231,12 +231,16 @@ class MyAgent(HarnessPlugin):
 
 | Task | `--loss` values |
 | --- | --- |
-| Pre-training, SFT | `cross_entropy` (default). When `--use_liger_kernel` is also enabled and `liger_kernel_config` contains `fused_linear_cross_entropy`, the Liger fused CE is used; `--enable_channel_loss` and `--enable_dft_loss` change the aggregation |
+| Pre-training, SFT | `cross_entropy` (default), `selective_cross_entropy` (HF only). When `--use_liger_kernel` is also enabled and `liger_kernel_config` contains `fused_linear_cross_entropy`, the Liger fused CE is used; `--enable_channel_loss` and `--enable_dft_loss` change the aggregation |
 | Embedding | `infonce` (default), `cosine_similarity`, `contrastive`, `online_contrastive` |
 | Reranker | `pointwise_reranker` (default), `listwise_reranker` |
 | Sequence classification, regression | Not set; decided by `problem_type`: MSE for regression, CE for single-label, BCE for multi-label |
 | Decision | `scoring` (default), `distill_rps`, `smooth_brier`, `ce_rps` |
 | Online RL | Not set; decided by `--rl_type`. GRPO variants are selected with `--loss_type`: `grpo`, `gspo`, `cispo`, `dis`, `bnpo`, `dr_grpo`, `real`, `gpg`, `dapo`, `fipo`, `sapo`, `dro`, `dppo_tv`, `dppo_kl`, `geo_mean`, `clip_cov`, `kl_cov` |
+
+For long prompts and short answers, try `--loss selective_cross_entropy` with HF causal LM training. Use a matching version of Twinkle on the workers. The model must accept a tensor of positions in `logits_to_keep`. During a loss-only training pass, the output head projects the union of supervised positions across the microbatch. Prompt tokens still participate in attention. Evaluation and explicit output requests use the full sequence.
+
+Full training and LoRA support token weights and DFT. Use `-100` for ignored labels and disable label smoothing, channel loss, Liger fused linear CE, sequence/context parallelism and virtual prompt tokens. Selecting fewer rows can change BF16 rounding. With dense supervision, use the default to avoid selection overhead.
 
 A custom loss is a twinkle `Loss` subclass. Register it with `@register_loss('name')` and select it with `--loss name`. `__call__` receives the encoded batch `inputs` (containing `labels`, `loss_scale`) and the model output `outputs` (containing `logps`; set `require_logits = True` when logits are needed), and returns a `LossOutput` whose `loss` is a scalar tensor and whose `num_tokens` is the number of tokens in this batch that take part in the loss, used for cross-step normalization. An SFT loss also receives `reduction='sum'`, `dft` and `label_smoothing` at construction, and an Embedding loss receives `mrl_dims`; the constructor must accept these arguments. The easiest path is to inherit from the built-in loss of the same name (such as `CrossEntropyLoss`) and override `__call__`:
 

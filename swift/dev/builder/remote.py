@@ -377,21 +377,23 @@ def configure_remote_loss(model: Any,
     resolves; a dev-registered class is exported into ``twinkle.loss`` by ``register_loss``.
     A server without the class (e.g. liger not installed there) fails at set_loss time, loudly.
     """
-    from swift.dev.loss.configure import (DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES, PROBLEM_TYPES, RERANKER_LOSS_TYPES,
-                                          resolve_supervised_loss)
+    from swift.dev.loss.configure import (CAUSAL_LM_LOSS_TYPES, DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES,
+                                          PROBLEM_TYPES, RERANKER_LOSS_TYPES, check_ce_options, resolve_supervised_loss)
 
-    if _liger_fused_ce_enabled(train_config) and (train_config.enable_channel_loss or train_config.enable_dft_loss):
-        # Same refusal as local configure_loss: the fused kernel computes CE itself, so dft/channel
-        # would be silently swallowed -- a remote run must not degrade where local fails loudly.
-        raise ValueError('fused_linear_cross_entropy replaces the standard CE path and cannot be combined '
-                         'with enable_channel_loss or enable_dft_loss.')
+    fused_ce = _liger_fused_ce_enabled(train_config)
+    check_ce_options(
+        train_config.loss or 'cross_entropy',
+        enable_channel_loss=train_config.enable_channel_loss,
+        dft=train_config.enable_dft_loss,
+        fused_linear_cross_entropy=fused_ce,
+        label_smoothing=train_config.label_smoothing_factor or 0.0)
 
     task_type = task_type or 'causal_lm'
     kwargs: Dict[str, Any] = {}
-    builtin = ('cross_entropy', )
+    builtin = CAUSAL_LM_LOSS_TYPES
     if task_type == 'causal_lm':
         name = train_config.loss or 'cross_entropy'
-        if _liger_fused_ce_enabled(train_config):
+        if fused_ce:
             name = 'liger_fused_linear_cross_entropy'
         elif train_config.enable_channel_loss:
             name = 'channel'

@@ -89,3 +89,52 @@ def test_register_loss_exports_dev_classes_into_the_twinkle_namespace():
     for cls_name in ('ScoringLoss', 'DistillRPSLoss', 'SmoothBrierLoss', 'CERPSLoss'):
         instance = construct_class(cls_name, Loss, twinkle.loss)
         assert type(instance).__name__ == cls_name
+
+
+def test_selective_ce_matches_local_and_remote():
+    from swift.dev.loss import configure_loss
+
+    local, remote = _RecordingModel(), _RecordingModel()
+    configure_loss(local, loss_type='selective_cross_entropy', dft=True)
+    configure_remote_loss(remote, TrainConfig(loss='selective_cross_entropy', enable_dft_loss=True))
+    objective = local.calls[0][1]
+    name, options = remote.calls[0][1:]
+    assert name == type(objective).__name__ == 'SelectiveCrossEntropyLoss'
+    assert type(objective)(**options).reduction == objective.reduction == 'sum'
+    assert options['dft'] and objective.dft
+
+
+@pytest.mark.parametrize('option', ['enable_channel_loss', 'fused_linear_cross_entropy', 'label_smoothing'])
+def test_selective_ce_rejects_conflicting_objectives(option):
+    from swift.dev.loss import configure_loss
+
+    with pytest.raises(ValueError, match='[Ss]elective'):
+        configure_loss(_RecordingModel(), loss_type='selective_cross_entropy', **{option: True})
+
+
+@pytest.mark.parametrize('options', [
+    {
+        'enable_channel_loss': True
+    },
+    {
+        'label_smoothing_factor': 0.1
+    },
+    {
+        'use_liger_kernel': True,
+        'liger_kernel_config': {
+            'fused_linear_cross_entropy': True
+        }
+    },
+])
+def test_remote_selective_ce_rejects_conflicts_before_rpc(options):
+    model = _RecordingModel()
+    with pytest.raises(ValueError, match='selective_cross_entropy'):
+        configure_remote_loss(model, TrainConfig(loss='selective_cross_entropy', **options))
+    assert not model.calls
+
+
+def test_remote_fused_ce_still_rejects_dft_for_task_heads():
+    config = TrainConfig(
+        enable_dft_loss=True, use_liger_kernel=True, liger_kernel_config={'fused_linear_cross_entropy': True})
+    with pytest.raises(ValueError, match='enable_dft_loss'):
+        configure_remote_loss(_RecordingModel(), config, task_type='reranker')

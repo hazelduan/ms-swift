@@ -915,3 +915,22 @@ def test_every_raising_guard_is_named_by_a_test():
     raising = {name for name, has_raise in guards.items() if has_raise}
     missing = sorted(raising - referenced)
     assert not missing, f'raising guards no test calls by name: {missing}'
+
+
+@pytest.mark.parametrize('mode,backend,task,rl_type', [
+    ('remote', 'megatron', 'causal_lm', None),
+    ('local', 'unsloth', 'causal_lm', None),
+    ('local', 'hf', 'seq_cls', None),
+    ('remote', 'hf', 'causal_lm', 'rft'),
+    ('ray', 'hf', 'causal_lm', 'rft'),
+    ('local', 'hf', 'causal_lm', 'grpo'),
+])
+def test_selective_ce_requires_supervised_hf_causal_lm(mode, backend, task, rl_type):
+    with pytest.raises(ValueError, match='selective_cross_entropy requires supervised causal LM'):
+        validate_module.validate_configs(
+            ModelConfig(model='m', task_type=task),
+            TemplateConfig(),
+            DatasetConfig(),
+            TrainConfig(loss='selective_cross_entropy'),
+            DistributedConfig(mode=mode, backend=backend),
+            rl_config=RLConfig(rl_type=rl_type) if rl_type else None)

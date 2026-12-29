@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from swift.dev.config import GenerationConfig, RLConfig, TrainConfig
     from swift.dev.model import TrainableModel
 
+CAUSAL_LM_LOSS_TYPES = ('cross_entropy', 'selective_cross_entropy')
+
 # Losses that read ``outputs['embeddings']`` (the pooled, L2-normalized sentence vector) rather
 # than logits. Keys are swift loss names as they appear in TrainConfig.loss_type.
 EMBEDDING_LOSS_TYPES = ('infonce', 'cosine_similarity', 'contrastive', 'online_contrastive')
@@ -52,6 +54,18 @@ def resolve_supervised_loss(loss_type: str, builtin: Tuple[str, ...]) -> Type:
                               'registered under that name with register_loss.')
 
 
+def check_ce_options(loss_type: str, *, enable_channel_loss: bool, dft: bool, fused_linear_cross_entropy: bool,
+                     label_smoothing: float) -> None:
+    """Reject incompatible objectives before a local or remote override can silently replace one."""
+    if loss_type == 'selective_cross_entropy' and (enable_channel_loss or fused_linear_cross_entropy
+                                                   or label_smoothing):
+        raise ValueError('selective_cross_entropy cannot be combined with channel loss, fused_linear_cross_entropy '
+                         'or label smoothing.')
+    if fused_linear_cross_entropy and (enable_channel_loss or dft):
+        raise ValueError('fused_linear_cross_entropy replaces the standard CE path and cannot be combined '
+                         'with enable_channel_loss or enable_dft_loss.')
+
+
 def configure_loss(
     model: TrainableModel,
     *,
@@ -64,24 +78,25 @@ def configure_loss(
 ) -> None:
     """Set the SFT loss on ``model`` with an explicit reduction (default 'sum', GA-correct).
 
-    ``loss_type`` is ``'cross_entropy'`` or a class registered via ``register_loss`` (RL objectives
+    ``loss_type`` selects standard CE, selective CE or a class registered via ``register_loss`` (RL objectives
     belong to :func:`configure_rl_loss`); the loss must accept ``reduction``/``dft``/``**kwargs``.
     ``enable_channel_loss``/``dft`` add channel-grouped / DFT-weighted aggregations;
     ``fused_linear_cross_entropy`` selects Liger's fused lm_head+CE loss.
     """
     from swift.dev.utils.naming import resolve_loss
 
+    check_ce_options(
+        loss_type,
+        enable_channel_loss=enable_channel_loss,
+        dft=dft,
+        fused_linear_cross_entropy=fused_linear_cross_entropy,
+        label_smoothing=kwargs.get('label_smoothing', 0.0))
     if fused_linear_cross_entropy:
-        # The fused kernel computes CE itself, so the channel-grouped and DFT-weighted aggregations
-        # do not apply -- refuse rather than silently drop them.
-        if enable_channel_loss or dft:
-            raise ValueError('fused_linear_cross_entropy replaces the standard CE path and cannot be combined '
-                             'with enable_channel_loss or enable_dft_loss.')
         loss_cls = resolve_loss('liger_fused_linear_cross_entropy')
         model.set_loss(loss_cls(reduction=reduction, **kwargs))
         return
     loss_cls = resolve_loss('channel') if enable_channel_loss else resolve_supervised_loss(
-        loss_type, ('cross_entropy', ))
+        loss_type, CAUSAL_LM_LOSS_TYPES)
     # A loss with a fixed objective contract (e.g. qwen3_tts) may not take the supervised knobs.
     # Pass only what its constructor accepts: a user-enabled option it cannot honor is an error,
     # while ``reduction`` is internal GA bookkeeping -- such a loss declares its own ``reduction``.
