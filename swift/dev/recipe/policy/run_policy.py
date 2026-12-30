@@ -799,8 +799,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_fina
                 trained_rows=lambda: geometry.trained_rows(state.global_step),
                 train_batch=train_batch,
                 save=save,
-                # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
-                merge_and_sync=not supports_synced_lora(rollout.rollout_sampler, configs.tuner),
+                # Keep publication consistent with the configured LoRA channel.
+                merge_and_sync=not supports_synced_lora(rollout.rollout_sampler, configs.tuner, rollout),
             )
         state.handler.on_train_end()
         if _save_final:

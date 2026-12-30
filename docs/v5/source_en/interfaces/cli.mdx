@@ -791,7 +791,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - vllm_quantization: vLLM quantizes the model internally. For the options see the vLLM docs. Default: None.
 - 🔥vllm_enable_prefix_caching: enable vLLM's automatic prefix caching, which saves the processing time of repeated query prefixes. Default: True.
 - vllm_reasoning_parser: reasoning parser type, used to parse the chain-of-thought content of thinking models. Only used by `swift deploy`. For the options see the [vLLM docs](https://docs.vllm.ai/en/latest/features/reasoning_outputs.html#streaming-chat-completions). Default: None.
-- vllm_engine_kwargs: extra vLLM arguments, json string. Default: None.
+- vllm_engine_kwargs: extra vLLM arguments, json string. Default: None. For online LoRA training with a sampler that lacks LoRA kernels, set `--vllm_engine_kwargs '{"enable_lora":false}'`. The trainer updates the adapter and publishes merged weights at every sync.
 
 ### SGLang arguments
 

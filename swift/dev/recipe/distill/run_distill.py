@@ -361,8 +361,8 @@ def run_distill(
             before_rollout=train_off_policy,
             trained_rows=lambda: last_delivery_rows,
             save=ckpts.save,
-            # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
-            merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, tuner_config),
+            # Keep publication consistent with the configured LoRA channel.
+            merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, tuner_config, rollout_config),
         )
         state.handler.on_train_end()
         ckpts.final(enabled=_save_final)

@@ -220,8 +220,8 @@ def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, d
         cluster.model,
         cluster.sampler,
         colocate=cluster.colocate,
-        # A plain-LoRA policy on vLLM publishes the base once and the adapter alone after that.
-        merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, configs.tuner))
+        # Keep publication consistent with the configured LoRA channel.
+        merge_and_sync=not supports_synced_lora(rollout_config.rollout_sampler, configs.tuner, rollout_config))
     driver = build_rft_driver(
         configs, cluster=cluster, prompt_dataloader=dataloader, num_samples=num_samples, window=window)
     trajs, orm_rows, lengths = [], [], []

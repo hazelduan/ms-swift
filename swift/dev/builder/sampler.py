@@ -448,7 +448,9 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
         kwargs.setdefault('lora_target_modules', _sglang_lora_target_modules(adapters))
 
 
-def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) -> bool:
+def supports_synced_lora(backend: str,
+                         tuner_config: Optional['TunerConfig'],
+                         rollout_config: Optional['RolloutConfig'] = None) -> bool:
     """Whether a rollout engine on ``backend`` can take the policy adapter alone over its LoRA channel.
 
     An online-RL policy publishes its base once and the adapter alone after that: vLLM loads the
@@ -458,6 +460,10 @@ def supports_synced_lora(backend: str, tuner_config: Optional['TunerConfig']) ->
     """
     if backend not in ('vllm', 'sglang') or tuner_config is None or tuner_config.tuner != 'lora':
         return False
+    # A vLLM engine with LoRA disabled must receive merged weights on every sync.
+    if backend == 'vllm' and rollout_config is not None:
+        if rollout_config.vllm_engine_kwargs.get('enable_lora') is False:
+            return False
     # SGLang publishes the base alone on its first sync. A warm start needs the adapter on that batch too.
     if backend == 'sglang' and tuner_config.adapters:
         return False

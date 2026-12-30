@@ -1939,7 +1939,7 @@ def build_rl_sampler(
                 loaders.append(LOADER_FQN)
             sampler_engine_args['custom_weight_loader'] = loaders
             sampler_engine_args.setdefault('enable_memory_saver', True)
-    if supports_synced_lora(backend, tuner_config):
+    if supports_synced_lora(backend, tuner_config, rollout_config):
         # The policy trains its adapter in process and publishes it over the weight-sync channel, so
         # the engine has to accept LoRA before its first request; the protocol half of the same
         # decision (merge_and_sync) is taken where the run publishes.

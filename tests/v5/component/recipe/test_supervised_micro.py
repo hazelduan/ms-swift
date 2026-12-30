@@ -285,6 +285,18 @@ def test_warm_lora_is_present_on_first_rollout():
     assert supports_synced_lora('vllm', warm)
 
 
+@pytest.mark.parametrize('flag,expected', [(None, True), (True, True), (False, False)])
+def test_rollout_respects_vllm_lora_channel(flag, expected):
+    from swift.dev.builder.sampler import supports_synced_lora
+    from swift.dev.config import RolloutConfig
+
+    rollout = RolloutConfig(vllm_engine_kwargs={} if flag is None else {'enable_lora': flag})
+    assert supports_synced_lora('vllm', TunerConfig(), rollout) is expected
+    assert supports_synced_lora('vllm', TunerConfig(adapters=['trained']), rollout) is expected
+    assert not supports_synced_lora('vllm', TunerConfig(tuner='full'), rollout)
+    assert supports_synced_lora('sglang', TunerConfig(), rollout)
+
+
 @pytest.mark.parametrize('kind', ['adaptive', 'base_modifying'])
 def test_hf_warm_start_requires_a_standard_lora(tmp_path, kind):
     from peft import AdaLoraConfig, LoraConfig

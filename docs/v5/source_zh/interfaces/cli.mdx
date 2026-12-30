@@ -791,7 +791,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - vllm_quantization: vLLM 在内部量化模型，可选值查看 vLLM 文档。默认为 None。
 - 🔥vllm_enable_prefix_caching: 开启 vLLM 的自动前缀缓存，节约重复查询前缀的处理时间。默认为 True。
 - vllm_reasoning_parser: 推理解析器类型，用于思考模型的思维链内容解析，仅用于 `swift deploy`。可选的种类参考 [vLLM文档](https://docs.vllm.ai/en/latest/features/reasoning_outputs.html#streaming-chat-completions)。默认为 None。
-- vllm_engine_kwargs: vLLM 的额外参数，json 字符串。默认为 None。
+- vllm_engine_kwargs: vLLM 的额外参数，json 字符串。默认为 None。 在线 LoRA 训练时，如采样引擎缺少 LoRA 算子，可设置 `--vllm_engine_kwargs '{"enable_lora":false}'`。训练仍更新适配器，每次向采样端同步合并后的权重。
 
 ### SGLang参数
 
