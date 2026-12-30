@@ -448,7 +448,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
     }
     ```
 
-  - 仅量化线性层时去掉 MoE 转换器。不开 EP 时去掉 `expert_parallel`。W4A16 和 W8A16 匹配层前缀，MoE W4A8 匹配 `*.mlp.experts` 等完整专家路径，计算依赖昇腾算子。W4A16 只用于有梯度的训练，关闭评估和重入式梯度检查点。请勿与 `--quant_method` 同用。
+  - 仅量化线性层时去掉 MoE 转换器。不开 EP 时去掉 `expert_parallel`。W4A16 和 W8A16 匹配层前缀，MoE W4A8 匹配 `*.mlp.experts` 等完整专家路径，计算依赖昇腾算子。W4A16 和 MoE W4A8 仅用于有梯度的训练，需关闭评估和重入式梯度检查点。RL 和打分请使用 W8A16。请勿与 `--quant_method` 同用。
   - 断点恢复时传入相同的量化方案及并行配置。检查点和 rollout 同步保留浮点权重或适配器，训练伪量化不会自动配置采样端。通用 MoE 路径无法保留 DeepSeek V4.1 原生专家语义。
 - ddp_timeout: 集合通信超时（transformers 后端），单位为秒。默认为 None。
 - ddp_find_unused_parameters: 默认为 None。

@@ -2063,11 +2063,12 @@ def _check_fsdp_config(distributed_config: 'DistributedConfig',
             raise ValueError('FSDPTurbo QAT requires HF training with native FSDP in local or ray mode.')
         if quantize_config is not None and quantize_config.quant_method is not None:
             raise ValueError('FSDPTurbo QAT requires floating-point weights. Remove --quant_method.')
-        if any(c.endswith('.w4a16') for c in plan['converters']):
+        # W4A8 currently skips the MXFP4-to-FP8 rescale under no_grad, leaving packed bytes for GMM.
+        if any(c.endswith(('.w4a16', '.w4a8')) for c in plan['converters']):
             if rl_config is not None or (train_config is not None and
                                          (train_config.eval_on_start
                                           or train_config.eval_strategy not in (None, 'no'))):
-                raise ValueError('W4A16 QAT cannot run forward-only scoring or evaluation. Use W8A16 or MoE W4A8.')
+                raise ValueError('W4A16 and MoE W4A8 QAT cannot run forward-only scoring or evaluation. Use W8A16.')
     if rl_config is None:
         return
     shared_teacher = (

@@ -213,11 +213,12 @@ def test_unplaced_scalar_reward_does_not_reuse_actor_experts(monkeypatch):
     assert dist.fsdp_config['expert_parallel']['expert_compute'] == 'fsdpturbo'
 
 
-def test_qat_rejects_incompatible_load_and_forward_only_modes():
+@pytest.mark.parametrize('converter', ['quantize.linear.w4a16', 'quantize.moe.w4a16', 'quantize.moe.w4a8'])
+def test_qat_rejects_incompatible_load_and_forward_only_modes(converter):
     from swift.dev.config import DistributedConfig, RLConfig
     from swift.dev.config.validate import _check_fsdp_config
 
-    plan = {'converters': ['quantize.linear.w4a16'], 'quant_apply_modules': ['*.layers.{*}']}
+    plan = {'converters': [converter], 'quant_apply_modules': ['*.layers.{*}', '*.experts']}
     dist = DistributedConfig(mode='ray', backend='hf', fsdp='fsdp2', fsdp_config={'quantization_plan': plan})
     _check_fsdp_config(dist)
     with pytest.raises(ValueError, match='quant_method'):
@@ -228,6 +229,7 @@ def test_qat_rejects_incompatible_load_and_forward_only_modes():
         _check_fsdp_config(dist, training=False)
     with pytest.raises(ValueError, match='evaluation'):
         _check_fsdp_config(dist, train_config=SimpleNamespace(eval_on_start=False, eval_strategy='steps'))
-    plan['converters'] = ['quantize.linear.w8a16']
+    plan['converters'] = ['quantize.linear.w8a16', 'quantize.moe.w8a16']
+    _check_fsdp_config(dist, RLConfig(rl_type='grpo'))
     with pytest.raises(ValueError, match='independent'):
         _check_fsdp_config(dist, RLConfig(rl_type='gkd', teacher_backend='model'))

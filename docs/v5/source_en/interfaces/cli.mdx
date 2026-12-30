@@ -448,7 +448,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
     }
     ```
 
-  - For linear layers only, remove the MoE converter. For training without EP, remove `expert_parallel`. W4A16 and W8A16 match layer prefixes. The W4A8 MoE converter matches full expert names such as `*.mlp.experts` and requires Ascend kernels. Use W4A16 only for training with gradients, without evaluation or reentrant checkpointing. Do not combine the plan with `--quant_method`.
+  - For linear layers only, remove the MoE converter. For training without EP, remove `expert_parallel`. W4A16 and W8A16 match layer prefixes. The W4A8 MoE converter matches full expert names such as `*.mlp.experts` and requires Ascend kernels. Use W4A16 and MoE W4A8 only for training with gradients. Disable evaluation and reentrant checkpointing. Use W8A16 for RL and scoring. Do not combine the plan with `--quant_method`.
   - Supply the same plan and topology on resume. Checkpoints and rollout publication carry floating-point model weights or adapters. Fake quantization in training does not configure the sampler. The generic MoE path cannot preserve DeepSeek V4.1's native expert semantics.
 - ddp_timeout: collective communication timeout (transformers backend), in seconds. Default: None.
 - ddp_find_unused_parameters: Default: None.
